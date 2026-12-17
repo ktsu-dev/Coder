@@ -859,7 +859,7 @@ public class TypeDeclarationShapeTests
 		Assert.HasCount(2, restored.Annotations);
 		Assert.AreEqual("SuppressMessage", restored.Annotations[0].Name);
 		Assert.AreSequenceEqual(
-			(string[])["\"Usage\"", "\"CA2225:Operator overloads have named alternates\""],
+			["\"Usage\"", "\"CA2225:Operator overloads have named alternates\""],
 			[.. restored.Annotations[0].Arguments]);
 		Assert.AreEqual("Pure", restored.Annotations[1].Name);
 		Assert.IsEmpty(restored.Annotations[1].Arguments);
