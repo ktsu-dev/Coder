@@ -20,7 +20,7 @@
     <!-- Remembering whether the window was maximized means naming WindowState, which lives here
          rather than in the Silk.NET.Windowing facade beside it. -->
     <PackageReference Include="Silk.NET.Windowing.Common" />
-    <PackageReference Include="ktsu.UndoRedo.Core" />
+    <PackageReference Include="ktsu.UndoRedo" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
     <!-- The editor reads and writes documents through the Essentials filesystem abstraction, and
