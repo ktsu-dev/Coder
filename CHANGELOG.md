@@ -3,6 +3,7 @@
 Changes since v3.19.0:
 
 - ci: call the shared Update SDKs workflow instead of the inline script (#511) (matt-edmondson)
+- Regenerate package validation suppressions after Polyfill 12 [patch] (matt-edmondson)
 - Spell C# access modifiers C# allows where each declaration stands [patch] (#455) (matt-edmondson)
 - Make the calculate_sum sample add its arguments instead of returning "a + b" [patch] (#471) (matt-edmondson)
 - Write a typeless member list as new() in C# and a struct literal in Rust [patch] (#478) (matt-edmondson)
