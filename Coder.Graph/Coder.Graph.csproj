@@ -14,7 +14,7 @@
     <!-- The physics settings the graph enables are this package's type, named directly rather than
          inherited through the node editor. -->
     <PackageReference Include="ktsu.ForceDirectedLayout" />
-    <PackageReference Include="ktsu.UndoRedo.Core" />
+    <PackageReference Include="ktsu.UndoRedo" />
     <!-- The inspector's properties are rows of this package's property grid. -->
     <PackageReference Include="ktsu.ImGui.Widgets" />
     <!-- The two rows the grid has no method for are marked for the probes the same way its own rows
