@@ -41,7 +41,7 @@ public class AstGraphSequenceUndoTests
 		AstNode[] original = [.. function.Body];
 
 		Assert.IsTrue(editor.Remove(FindId(editor, original[1])));
-		Assert.AreSequenceEqual((AstNode[])[original[0], original[2]], [.. function.Body]);
+		Assert.AreSequenceEqual([original[0], original[2]], [.. function.Body]);
 
 		editor.Undo();
 
@@ -60,7 +60,7 @@ public class AstGraphSequenceUndoTests
 		AstNode[] original = [.. function.Body];
 
 		Assert.IsTrue(editor.Disconnect(LinkInto(editor, original[1])));
-		Assert.AreSequenceEqual((AstNode[])[original[0], original[2]], [.. function.Body]);
+		Assert.AreSequenceEqual([original[0], original[2]], [.. function.Body]);
 		Assert.AreSame(original[1], editor.Graph.Detached.Single());
 
 		editor.Undo();
@@ -83,7 +83,7 @@ public class AstGraphSequenceUndoTests
 		AstConnectResult result = editor.Connect(OutputPinOf(editor, original[0]), InputPinOf(editor, function, "Body", 1));
 
 		Assert.IsTrue(result.Success, result.Message);
-		Assert.AreSequenceEqual((AstNode[])[original[0], original[2]], [.. function.Body], "s1 held the pin, so s1 is the one replaced");
+		Assert.AreSequenceEqual([original[0], original[2]], [.. function.Body], "s1 held the pin, so s1 is the one replaced");
 		Assert.AreSame(original[1], editor.Graph.Detached.Single(), "the displaced statement stays in the graph");
 
 		editor.Undo();
@@ -93,7 +93,7 @@ public class AstGraphSequenceUndoTests
 
 		editor.Redo();
 
-		Assert.AreSequenceEqual((AstNode[])[original[0], original[2]], [.. function.Body]);
+		Assert.AreSequenceEqual([original[0], original[2]], [.. function.Body]);
 		Assert.AreSame(original[1], editor.Graph.Detached.Single());
 	}
 
@@ -113,7 +113,7 @@ public class AstGraphSequenceUndoTests
 		AstConnectResult result = editor.Connect(OutputPinOf(editor, loose), InputPinOf(editor, function, "Body", 0));
 
 		Assert.IsTrue(result.Success, result.Message);
-		Assert.AreSequenceEqual((AstNode[])[loose, original[1], original[2]], [.. function.Body]);
+		Assert.AreSequenceEqual([loose, original[1], original[2]], [.. function.Body]);
 		Assert.AreSame(original[0], editor.Graph.Detached.Single(), "the displaced statement stays in the graph");
 
 		editor.Undo();
@@ -135,7 +135,7 @@ public class AstGraphSequenceUndoTests
 
 		Assert.IsTrue(AstSchema.TryInsertAt(function, body, 1, inserted));
 
-		Assert.AreSequenceEqual((AstNode[])[original[0], inserted, original[1], original[2]], [.. function.Body]);
+		Assert.AreSequenceEqual([original[0], inserted, original[1], original[2]], [.. function.Body]);
 	}
 
 	private static int FindId(AstGraphEditor editor, AstNode node) =>
