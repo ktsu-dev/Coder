@@ -895,7 +895,7 @@ public class CGenerator : CFamilyGenerator
 		parameters.AddRange(funcDecl.Parameters);
 
 		code.Write($"{MapToCType(funcDecl.ReturnType ?? new TypeReference("void"))} ");
-		code.Write($"(*{funcDecl.Name ?? "unnamedFunction"})");
+		code.Write($"(*{EscapeIdentifier(funcDecl.Name ?? "unnamedFunction")})");
 		WriteParameterList(parameters, code);
 		code.WriteLine(";");
 	}

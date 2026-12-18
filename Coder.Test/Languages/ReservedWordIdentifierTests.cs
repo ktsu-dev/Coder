@@ -1003,4 +1003,61 @@ public class ReservedWordIdentifierTests
 			Assert.AreEqual(0, ran, $"a keyword-named member read back wrongly (driver check {ran}):{Environment.NewLine}{header}");
 		});
 	}
+
+	/// <summary>
+	/// Tests that C appends an underscore to a keyword-named interface method, which C writes as a
+	/// function-pointer member of the interface's struct, so the struct compiles and the pointer is
+	/// reached by the suffixed name.
+	/// </summary>
+	[TestMethod]
+	public void C_KeywordNamedInterfaceMethodCompilesAsSuffixedPointer()
+	{
+		ClassDeclaration contract = new("Contract") { Kind = TypeDeclarationKind.Interface };
+		contract.Members.Add(new FunctionDeclaration("default") { ReturnType = "int" });
+		contract.Members.Add(new FunctionDeclaration("measure") { ReturnType = "int" });
+
+		SourceFile file = new("contract");
+		file.Members.Add(contract);
+
+		string header = new CGenerator().Generate(file);
+		Assert.Contains("(*default_)", header, StringComparison.Ordinal, header);
+		Assert.Contains("(*measure)", header, StringComparison.Ordinal, header);
+		Assert.DoesNotContain("(*default)", header, StringComparison.Ordinal, header);
+
+		string? compiler = ToolchainHarness.FindOnPath("--version", "cc", "gcc", "clang");
+		if (compiler is null)
+		{
+			Assert.Inconclusive("No C compiler on the path, so nothing was compiled.");
+			return;
+		}
+
+		ToolchainHarness.InTemporaryDirectory(directory =>
+		{
+			string program = OperatingSystem.IsWindows() ? "contract.exe" : "contract";
+			File.WriteAllText(Path.Combine(directory, "contract.h"), header);
+			File.WriteAllText(Path.Combine(directory, "driver.c"), """
+				#include <stdbool.h>
+				#include "contract.h"
+
+				static int seven(void* self) { (void)self; return 7; }
+
+				int main(void)
+				{
+					Contract contract = { 0 };
+					contract.default_ = seven;
+					return contract.default_(&contract) == 7 ? 0 : 1;
+				}
+
+				""");
+
+			(int built, string output) = ToolchainHarness.Run(
+				compiler,
+				$"-std=c11 -Wall -Wextra -pedantic-errors -o {program} driver.c",
+				directory);
+			Assert.AreEqual(0, built, $"{compiler} rejected the generated header:{Environment.NewLine}{output}{Environment.NewLine}{header}");
+
+			(int ran, _) = ToolchainHarness.Run(Path.Combine(directory, program), string.Empty, directory);
+			Assert.AreEqual(0, ran, $"the keyword-named pointer was not reached by its suffixed name:{Environment.NewLine}{header}");
+		});
+	}
 }
