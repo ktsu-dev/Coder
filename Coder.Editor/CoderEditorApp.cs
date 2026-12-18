@@ -13,7 +13,6 @@ using ktsu.Coder.Languages;
 using ktsu.ImGui.App;
 using ktsu.ImGui.SyntaxHighlighting;
 using ktsu.ImGui.Widgets;
-using Silk.NET.Windowing;
 
 /// <summary>
 /// The editor: a graph of the document on the left, the code it generates on the right.
@@ -130,7 +129,7 @@ public sealed class CoderEditorApp(
 		{
 			Size = new Vector2(Settings.WindowWidth, Settings.WindowHeight),
 			Pos = new Vector2(Settings.WindowX, Settings.WindowY),
-			LayoutState = Settings.WindowMaximized ? WindowState.Maximized : WindowState.Normal,
+			LayoutState = Settings.WindowMaximized ? WindowLayoutState.Maximized : WindowLayoutState.Normal,
 		},
 		OnMoveOrResize = RememberWindow,
 
@@ -157,7 +156,7 @@ public sealed class CoderEditorApp(
 		Settings.WindowHeight = state.Size.Y;
 		Settings.WindowX = state.Pos.X;
 		Settings.WindowY = state.Pos.Y;
-		Settings.WindowMaximized = state.LayoutState == WindowState.Maximized;
+		Settings.WindowMaximized = state.LayoutState == WindowLayoutState.Maximized;
 	}
 
 	/// <summary>

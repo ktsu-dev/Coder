@@ -147,7 +147,7 @@ public sealed class EditorWiringTests
 		Assert.AreEqual(900f, handed.InitialWindowState.Size.Y);
 		Assert.AreEqual(120f, handed.InitialWindowState.Pos.X);
 		Assert.AreEqual(80f, handed.InitialWindowState.Pos.Y);
-		Assert.AreEqual(Silk.NET.Windowing.WindowState.Maximized, handed.InitialWindowState.LayoutState);
+		Assert.AreEqual(WindowLayoutState.Maximized, handed.InitialWindowState.LayoutState);
 
 		EditorSettings reread = await store.LoadAsync().ConfigureAwait(false);
 		Assert.AreEqual("cpp", reread.PreviewLanguageId, "the settings should have been written back on exit");
@@ -175,7 +175,7 @@ public sealed class EditorWiringTests
 		ImGuiAppConfig config = app.BuildConfig();
 
 		Assert.AreEqual(new ImGuiAppWindowState().Pos, config.InitialWindowState.Pos);
-		Assert.AreEqual(Silk.NET.Windowing.WindowState.Normal, config.InitialWindowState.LayoutState);
+		Assert.AreEqual(WindowLayoutState.Normal, config.InitialWindowState.LayoutState);
 	}
 
 	/// <summary>
