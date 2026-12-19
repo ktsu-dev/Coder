@@ -446,10 +446,14 @@ public sealed class CoderEditorApp(
 
 		Regenerate();
 
-		ImGui.SameLine();
-		if (ImGui.Button("Copy"))
+		// The pane holds the generator's message rather than source, so there is nothing to copy
+		if (GenerationError is null)
 		{
-			CopyGeneratedCode();
+			ImGui.SameLine();
+			if (ImGui.Button("Copy"))
+			{
+				CopyGeneratedCode();
+			}
 		}
 
 		DrawGeneratedCode();
@@ -525,10 +529,18 @@ public sealed class CoderEditorApp(
 	/// <returns>True if there was code to copy.</returns>
 	/// <remarks>
 	/// The pane exists to produce source somebody is going to paste somewhere, and selecting text
-	/// out of an ImGui label is not something a user can do.
+	/// out of an ImGui label is not something a user can do. When the generator refused or failed,
+	/// the pane shows its message in place of source, and that is not copied: pasted into a file, it
+	/// would be taken for code (ktsu-dev/Coder#513).
 	/// </remarks>
 	public bool CopyGeneratedCode()
 	{
+		if (GenerationError is not null)
+		{
+			Status = $"Nothing copied: {GenerationError}";
+			return false;
+		}
+
 		if (GeneratedCode.Length == 0)
 		{
 			return false;
