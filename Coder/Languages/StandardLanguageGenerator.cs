@@ -525,6 +525,21 @@ public abstract class StandardLanguageGenerator : LanguageGeneratorBase
 			: null;
 
 	/// <summary>
+	/// Reads the owned string type an inferred local must be written with, because the target would
+	/// infer a borrowed one.
+	/// </summary>
+	/// <param name="initialValue">The local's initialiser.</param>
+	/// <returns><c>string</c> when the initialiser is a string literal; otherwise null.</returns>
+	/// <remarks>
+	/// C++ deduces a bare literal as <c>const char*</c> and Rust as <c>&amp;str</c>, while everything
+	/// else written about the local treats it as the AST's <c>string</c> — an owned <c>std::string</c>
+	/// or <c>String</c> — so appending to it or returning it as one would not compile (#496). Only a
+	/// literal is the target's borrowed type by inference; anything else already says what it is.
+	/// </remarks>
+	protected static TypeReference? InferredOwnedString(Expression initialValue) =>
+		initialValue is LiteralExpression<string> ? new TypeReference("string") : null;
+
+	/// <summary>
 	/// Reads the type an expression can establish from its own annotation, shape, or current scope.
 	/// </summary>
 	/// <param name="expression">The expression to inspect.</param>

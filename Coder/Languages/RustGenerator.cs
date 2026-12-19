@@ -2282,7 +2282,7 @@ public class RustGenerator : StandardLanguageGenerator
 		bool inferred = InfersType(varDecl) || varDecl.Type is null;
 		TypeReference? annotation = !inferred ? varDecl.Type
 			: varDecl.InitialValue is null ? new TypeReference(UnknownTypeName)
-			: InferredLiteralWidth(varDecl.InitialValue);
+			: InferredLiteralWidth(varDecl.InitialValue) ?? InferredOwnedString(varDecl.InitialValue);
 
 		if (annotation is not null)
 		{

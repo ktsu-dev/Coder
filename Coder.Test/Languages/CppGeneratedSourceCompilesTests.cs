@@ -1,4 +1,4 @@
-// Copyright (c) 2023-2026 ktsu-dev contributors
+﻿// Copyright (c) 2023-2026 ktsu-dev contributors
 
 namespace ktsu.Coder.Test.Languages;
 
@@ -598,6 +598,51 @@ public class CppGeneratedSourceCompilesTests
 				directory);
 
 			Assert.AreEqual(0, exitCode, $"{compiler} rejected the generated header:{Environment.NewLine}{output}{Environment.NewLine}{header}");
+		});
+	}
+
+	/// <summary>
+	/// Tests that an inferred local initialised with a string literal is a <c>std::string</c>, so
+	/// appending to it and returning it as one compile and run.
+	/// </summary>
+	/// <remarks>
+	/// <c>auto s = "x";</c> deduces <c>const char*</c>, on which <c>s += "y"</c> does not compile,
+	/// although everything else the generator writes treats the local as the AST's string (#496).
+	/// </remarks>
+	[TestMethod]
+	public void AnInferredStringLocal_IsAStdStringWhenRun()
+	{
+		string? compiler = ToolchainHarness.FindOnPath("--version", Compilers);
+		if (compiler is null)
+		{
+			Assert.Inconclusive("No C++ compiler on the path, so nothing was compiled.");
+			return;
+		}
+
+		SourceFile file = new("joined") { IsHeader = true, Imports = { "<string>" } };
+		FunctionDeclaration f = new("f") { ReturnType = "string", IsStatic = true };
+		f.Body.Add(new VariableDeclaration("s", null, Literal.Text("x")) { IsTypeInferred = true });
+		f.Body.Add(new AssignmentStatement(new VariableReference("s"), Literal.Text("y"), AssignmentOperator.AddAssign));
+		f.Body.Add(new ReturnStatement(new VariableReference("s")));
+		file.Members.Add(f);
+
+		ToolchainHarness.InTemporaryDirectory(directory =>
+		{
+			string header = new CppGenerator().Generate(file);
+			File.WriteAllText(Path.Combine(directory, "joined.h"), header);
+			File.WriteAllText(
+				Path.Combine(directory, "driver.cpp"),
+				"#include \"joined.h\"\n#include <cstdio>\n\nint main()\n{\n\tstd::puts(f().c_str());\n\treturn 0;\n}\n");
+
+			(int exitCode, string output) = ToolchainHarness.Run(
+				compiler,
+				"-std=c++20 -Wall -Wextra -pedantic driver.cpp -o driver",
+				directory);
+			Assert.AreEqual(0, exitCode, $"{compiler} rejected the generated header:{Environment.NewLine}{header}{Environment.NewLine}{output}");
+
+			(int ran, string printed) = ToolchainHarness.Run(Path.Combine(directory, "driver"), string.Empty, directory);
+			Assert.AreEqual(0, ran, printed);
+			Assert.AreEqual("xy", printed.Trim());
 		});
 	}
 }

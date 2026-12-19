@@ -1073,7 +1073,9 @@ public class CppGenerator : CFamilyGenerator
 	/// separates them: <see cref="CFamilyGenerator.SpellDeclarator"/> is the one place that knows it.
 	/// <para>
 	/// <c>auto</c> needs an initializer to deduce from, so an inferred declaration without one falls
-	/// back to <c>std::any</c>. Neither deduces an array, so neither goes through the declarator.
+	/// back to <c>std::any</c>. Neither deduces an array, so neither goes through the declarator. A
+	/// string literal is the exception to <c>auto</c>: it would deduce <c>const char*</c>, so the
+	/// local is written as the <c>std::string</c> the rest of the generator takes it to be.
 	/// </para>
 	/// </remarks>
 	private string SpellVariableDeclarator(VariableDeclaration varDecl)
@@ -1081,6 +1083,11 @@ public class CppGenerator : CFamilyGenerator
 		if (!InfersType(varDecl) && varDecl.Type is TypeReference declared)
 		{
 			return SpellDeclarator(declared, varDecl.Name);
+		}
+
+		if (varDecl.InitialValue is Expression initialValue && InferredOwnedString(initialValue) is TypeReference owned)
+		{
+			return SpellDeclarator(owned, varDecl.Name);
 		}
 
 		return $"{(varDecl.InitialValue is not null ? "auto" : "std::any")} {EscapeIdentifier(varDecl.Name)}";
