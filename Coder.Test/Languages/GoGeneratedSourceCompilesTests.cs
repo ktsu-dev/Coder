@@ -969,4 +969,74 @@ public class GoGeneratedSourceCompilesTests
 			Assert.AreEqual(string.Empty, differs.Trim(), "gofmt would rewrite the generated source.");
 		});
 	}
+
+	/// <summary>
+	/// Tests that a struct whose fields have comments above them, and a constant block with a line of
+	/// one column, are aligned the way <c>gofmt</c> aligns them.
+	/// </summary>
+	/// <remarks>
+	/// <c>gofmt</c> lines up a column only within a run of lines with nothing between them: a comment
+	/// on a line of its own ends the run, and so does a line with one column. The generator lined up
+	/// the whole block, so the field above a documented one was padded to a width <c>gofmt</c> takes
+	/// back out (issue #520).
+	/// </remarks>
+	[TestMethod]
+	public void CommentedFieldsAndOneColumnConstants_AreAlignedAsGofmtAlignsThem()
+	{
+		if (ToolchainHarness.FindOnPath("version", "go") is null)
+		{
+			Assert.Inconclusive("No Go toolchain on the path, so nothing was compiled.");
+			return;
+		}
+
+		SourceFile file = new("main");
+		ClassDeclaration box = new("Box") { Kind = TypeDeclarationKind.Struct, Visibility = Visibility.Public };
+		box.Members.Add(new FieldDeclaration("a", new TypeReference("int")) { Visibility = Visibility.Private });
+		FieldDeclaration documented = new("longername", new TypeReference("int")) { Visibility = Visibility.Private };
+		documented.Documentation.Add("Doc.");
+		box.Members.Add(documented);
+		box.Members.Add(new FieldDeclaration("b", new TypeReference("int")) { Visibility = Visibility.Private });
+		box.Members.Add(new FieldDeclaration("noted", new TypeReference("int")) { Visibility = Visibility.Private, InitialValue = Literal.Number(3) });
+		box.Members.Add(new FieldDeclaration("c", new TypeReference("int")) { Visibility = Visibility.Private });
+		FieldDeclaration annotated = new("annotatedfield", new TypeReference("int")) { Visibility = Visibility.Private };
+		annotated.Annotations.Add(new Annotation("json"));
+		box.Members.Add(annotated);
+		box.Members.Add(new FieldDeclaration("d", new TypeReference("int")) { Visibility = Visibility.Private });
+		file.Members.Add(box);
+
+		EnumDeclaration level = new("Level") { Visibility = Visibility.Public };
+		level.Members.Add(new EnumMember("A"));
+		level.Members.Add(new EnumMember("B"));
+		level.Members.Add(new EnumMember("LongerName") { Value = "7" });
+		level.Members.Add(new EnumMember("C") { Value = "8" });
+		file.Members.Add(level);
+
+		const string driver = """
+			package main
+
+			import "fmt"
+
+			func main() {
+				box := Box{a: 1, longername: 2, b: 3, noted: 4, c: 5, annotatedfield: 6, d: 7}
+				fmt.Println(box.a+box.longername+box.b+box.noted+box.c+box.annotatedfield+box.d, LevelB, LevelC)
+			}
+
+			""";
+
+		ToolchainHarness.InTemporaryDirectory(directory =>
+		{
+			string source = new GoGenerator().Generate(file);
+			File.WriteAllText(Path.Combine(directory, "go.mod"), Module);
+			File.WriteAllText(Path.Combine(directory, "driver.go"), driver);
+			File.WriteAllText(Path.Combine(directory, "box.go"), source);
+
+			(int exitCode, string output) = ToolchainHarness.Run("go", "run .", directory);
+			Assert.AreEqual(0, exitCode, $"go rejected the generated source:{Environment.NewLine}{output}");
+			Assert.AreEqual("28 1 8", output.Trim());
+
+			(int formatted, string differs) = ToolchainHarness.Run("gofmt", "-d box.go", directory);
+			Assert.AreEqual(0, formatted, $"gofmt did not run:{Environment.NewLine}{differs}");
+			Assert.AreEqual(string.Empty, differs.Trim(), $"gofmt would rewrite the generated source.{Environment.NewLine}{source}");
+		});
+	}
 }

@@ -391,6 +391,18 @@ public abstract class LanguageGeneratorBase : ILanguageGenerator
 	}
 
 	/// <summary>
+	/// Says whether <see cref="WritePreamble"/> writes anything for a declaration.
+	/// </summary>
+	/// <param name="declaration">The declaration whose preamble would be written.</param>
+	/// <returns>True when it has documentation or annotations, each of which takes a line.</returns>
+	protected static bool HasPreamble(AstNode declaration)
+	{
+		Ensure.NotNull(declaration);
+		return (declaration is IHasDocumentation documented && documented.Documentation.Count > 0)
+			|| AnnotationsOf(declaration).Count > 0;
+	}
+
+	/// <summary>
 	/// Clones an annotation and records the original for conservation checks.
 	/// </summary>
 	/// <param name="annotation">The annotation to clone.</param>
