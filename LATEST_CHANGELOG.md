@@ -1,7 +1,10 @@
-## v3.20.2 (patch)
+## v3.20.3 (patch)
 
-Changes since v3.20.1:
+Changes since v3.20.2:
 
-- [patch] Move to ImGui.App 4.0.0 and drop Silk.NET (Claude)
-- Escape a keyword-named interface method in C's vtable struct [patch] (Claude)
+- Address SonarCloud findings on the setter clash fix (Claude)
+- [patch] Keep a property's setter clear of a user method of its name (Claude)
+- Write an inferred string-literal local as std::string and String [patch] (Claude)
+- Align Go fields and constants only within runs gofmt aligns [patch] (Claude)
+- Refuse to copy the generator's error message as generated code [patch] (Claude)
 
