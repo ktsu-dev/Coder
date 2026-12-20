@@ -798,8 +798,8 @@ public class RustGeneratorTests
 	}
 
 	/// <summary>
-	/// Tests that a string literal is made an owned <c>String</c> where one receives it, and left a
-	/// borrowed literal where the receiving type is not declared.
+	/// Tests that a string literal is made an owned <c>String</c> where one receives it, including an
+	/// inferred local, which the rest of the generator treats as the AST's <c>string</c> (#496).
 	/// </summary>
 	[TestMethod]
 	public void StringLiteral_IsOwnedOnlyWhereAStringReceivesIt()
@@ -813,7 +813,7 @@ public class RustGeneratorTests
 
 		StringAssert.Contains(code, "return String::from(\"hello\");", StringComparison.Ordinal);
 		StringAssert.Contains(code, "let mut name: String = String::from(\"x\");", StringComparison.Ordinal);
-		StringAssert.Contains(code, "let mut guessed = \"y\";", StringComparison.Ordinal);
+		StringAssert.Contains(code, "let mut guessed: String = String::from(\"y\");", StringComparison.Ordinal);
 	}
 
 	/// <summary>

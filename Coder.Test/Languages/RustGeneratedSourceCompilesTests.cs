@@ -1360,4 +1360,50 @@ public class RustGeneratedSourceCompilesTests
 			Assert.AreEqual("0 0 1", printed.Trim());
 		});
 	}
+
+	/// <summary>
+	/// Tests that an inferred local initialised with a string literal is an owned <c>String</c>, so
+	/// appending to it and returning it as one compile and run.
+	/// </summary>
+	/// <remarks>
+	/// <c>let mut s = "x";</c> is a <c>&amp;str</c>, on which <c>s += "y"</c> is E0368 and
+	/// <c>return s</c> from a function returning <c>String</c> is E0308, although everything else the
+	/// generator writes treats the local as the AST's string (#496).
+	/// </remarks>
+	[TestMethod]
+	public void AnInferredStringLocal_IsAnOwnedStringWhenRun()
+	{
+		if (ToolchainHarness.FindOnPath("--version", "rustc") is null)
+		{
+			Assert.Inconclusive("No Rust compiler on the path, so nothing was compiled.");
+			return;
+		}
+
+		SourceFile file = new("joined");
+		FunctionDeclaration f = new("f") { ReturnType = "string", IsStatic = true };
+		f.Body.Add(new VariableDeclaration("s", null, Literal.Text("x")) { IsTypeInferred = true });
+		f.Body.Add(new AssignmentStatement(new VariableReference("s"), Literal.Text("y"), AssignmentOperator.AddAssign));
+		f.Body.Add(new ReturnStatement(new VariableReference("s")));
+		file.Members.Add(f);
+
+		ToolchainHarness.InTemporaryDirectory(directory =>
+		{
+			string source = new RustGenerator().Generate(file);
+			string allowed = "#![allow(unused_parens, dead_code, non_snake_case)]";
+
+			File.WriteAllText(
+				Path.Combine(directory, "joined.rs"),
+				$"{allowed}{Environment.NewLine}{source}{Environment.NewLine}fn main() {{ println!(\"{{}}\", f()); }}{Environment.NewLine}");
+
+			(int exitCode, string output) = ToolchainHarness.Run(
+				"rustc",
+				"--edition 2021 -o joined joined.rs",
+				directory);
+			Assert.AreEqual(0, exitCode, $"rustc rejected the generated source:{Environment.NewLine}{source}{Environment.NewLine}{output}");
+
+			(int ran, string printed) = ToolchainHarness.Run(Path.Combine(directory, "joined"), string.Empty, directory);
+			Assert.AreEqual(0, ran, printed);
+			Assert.AreEqual("xy", printed.Trim());
+		});
+	}
 }
