@@ -2324,21 +2324,21 @@ public class GoGenerator : StandardLanguageGenerator
 	/// left for it to do: a generated file nobody has run the formatter over should already be what
 	/// the formatter would write.
 	/// <para>
-	/// The rule is <c>gofmt</c>'s own, including its two edges. A line with one column — an embedded
-	/// field — takes no part in the width, and a comment between two lines does not break the block,
-	/// which is why the notes belong to the line rather than being written before the block.
+	/// The rule is <c>gofmt</c>'s own, including its edges. The columns line up only within a run of
+	/// lines with nothing between them: a comment written above a line — its documentation, its
+	/// annotations or a note of the generator's — ends the run before it, and a line with one column
+	/// — an embedded field — ends the run before it and starts a new one after it, taking no part in
+	/// either width.
 	/// </para>
 	/// </remarks>
 	private void WriteAligned(IReadOnlyList<AlignedLine> lines, CodeBlocker code)
 	{
-		int width = lines
-			.Where(line => line.Rest.Length > 0)
-			.Select(line => line.Name.Length)
-			.DefaultIfEmpty(0)
-			.Max();
+		int[] widths = AlignedWidths(lines);
 
-		foreach (AlignedLine line in lines)
+		for (int i = 0; i < lines.Count; i++)
 		{
+			AlignedLine line = lines[i];
+
 			if (line.Declaration is FieldDeclaration declaration)
 			{
 				WritePreamble(declaration, code, PreambleSite.Field);
@@ -2349,8 +2349,51 @@ public class GoGenerator : StandardLanguageGenerator
 				WriteComment(code, prefix, text);
 			}
 
-			code.WriteLine(line.Rest.Length == 0 ? line.Name : $"{line.Name.PadRight(width)} {line.Rest}");
+			code.WriteLine(line.Rest.Length == 0 ? line.Name : $"{line.Name.PadRight(widths[i])} {line.Rest}");
 		}
+	}
+
+	/// <summary>
+	/// Works out the width each line's first column is padded to.
+	/// </summary>
+	/// <param name="lines">The lines of the block.</param>
+	/// <returns>One width per line: the longest first column in the run of lines it belongs to.</returns>
+	private static int[] AlignedWidths(IReadOnlyList<AlignedLine> lines)
+	{
+		int[] widths = new int[lines.Count];
+		int start = 0;
+
+		for (int i = 0; i <= lines.Count; i++)
+		{
+			bool endsRun = i == lines.Count
+				|| lines[i].Rest.Length == 0
+				|| lines[i].Notes.Count > 0
+				|| (lines[i].Declaration is FieldDeclaration declaration && HasPreamble(declaration))
+				|| (i > 0 && lines[i - 1].Rest.Length == 0);
+
+			if (!endsRun)
+			{
+				continue;
+			}
+
+			int width = 0;
+			for (int j = start; j < i; j++)
+			{
+				if (lines[j].Rest.Length > 0)
+				{
+					width = Math.Max(width, lines[j].Name.Length);
+				}
+			}
+
+			for (int j = start; j < i; j++)
+			{
+				widths[j] = width;
+			}
+
+			start = i;
+		}
+
+		return widths;
 	}
 
 	/// <summary>
