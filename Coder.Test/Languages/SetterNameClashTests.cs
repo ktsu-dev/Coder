@@ -35,7 +35,7 @@ public class SetterNameClashTests
 		file.Name = "main";
 		string source = new GoGenerator().Generate(file);
 		Assert.AreEqual(1, Occurrences(source, ") SetLevel("), source);
-		StringAssert.Contains(source, ") SetLevel2(value int)", StringComparison.Ordinal);
+		Assert.Contains(") SetLevel2(value int)", source, StringComparison.Ordinal);
 
 		if (ToolchainHarness.FindOnPath("version", "go") is null)
 		{
@@ -89,7 +89,7 @@ public class SetterNameClashTests
 	{
 		string source = new RustGenerator().Generate(Dial("set_level"));
 		Assert.AreEqual(1, Occurrences(source, "fn set_level("), source);
-		StringAssert.Contains(source, "fn set_level2(", StringComparison.Ordinal);
+		Assert.Contains("fn set_level2(", source, StringComparison.Ordinal);
 
 		if (ToolchainHarness.FindOnPath("--version", "rustc") is null)
 		{
@@ -132,7 +132,7 @@ public class SetterNameClashTests
 	{
 		string source = new CGenerator().Generate(Dial("set_level", "self->level"));
 		Assert.AreEqual(1, Occurrences(source, " Dial_set_level("), source);
-		StringAssert.Contains(source, " Dial_set_level2(", StringComparison.Ordinal);
+		Assert.Contains(" Dial_set_level2(", source, StringComparison.Ordinal);
 
 		string? compiler = ToolchainHarness.FindOnPath("--version", CCompilers);
 		if (compiler is null)
@@ -190,7 +190,7 @@ public class SetterNameClashTests
 
 		Assert.AreEqual(1, Occurrences(source, "fn level("), source);
 		Assert.AreEqual(1, Occurrences(source, "fn get_level("), source);
-		StringAssert.Contains(source, "fn get_level2(&self) -> i32", StringComparison.Ordinal);
+		Assert.Contains("fn get_level2(&self) -> i32", source, StringComparison.Ordinal);
 	}
 
 	/// <summary>
@@ -201,9 +201,9 @@ public class SetterNameClashTests
 	{
 		SourceFile file = Dial(null);
 
-		StringAssert.Contains(new GoGenerator().Generate(file), ") SetLevel(value int)", StringComparison.Ordinal);
-		StringAssert.Contains(new RustGenerator().Generate(file), "fn set_level(&mut self, value: i32)", StringComparison.Ordinal);
-		StringAssert.Contains(new CGenerator().Generate(file), " Dial_set_level(Dial* self, int value)", StringComparison.Ordinal);
+		Assert.Contains(") SetLevel(value int)", new GoGenerator().Generate(file), StringComparison.Ordinal);
+		Assert.Contains("fn set_level(&mut self, value: i32)", new RustGenerator().Generate(file), StringComparison.Ordinal);
+		Assert.Contains(" Dial_set_level(Dial* self, int value)", new CGenerator().Generate(file), StringComparison.Ordinal);
 	}
 
 	/// <summary>

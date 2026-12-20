@@ -1494,9 +1494,11 @@ public abstract class StandardLanguageGenerator : LanguageGeneratorBase
 	private string Unclaimed(string name, HashSet<string> taken)
 	{
 		string candidate = name;
-		for (int suffix = 2; taken.Contains(MemberNameKey(candidate)); suffix++)
+		int suffix = 2;
+		while (taken.Contains(MemberNameKey(candidate)))
 		{
 			candidate = string.Create(CultureInfo.InvariantCulture, $"{name}{suffix}");
+			suffix++;
 		}
 
 		return candidate;
