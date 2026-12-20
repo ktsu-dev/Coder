@@ -1484,11 +1484,30 @@ public abstract class StandardLanguageGenerator : LanguageGeneratorBase
 			StringComparer.Ordinal);
 
 	/// <summary>
+	/// Numbers an accessor name the generator invents until it no longer clashes with a name its
+	/// scope already holds.
+	/// </summary>
+	/// <param name="name">The name to use when nothing in the scope holds it.</param>
+	/// <param name="taken">The names, compared as <see cref="MemberNameKey"/> spells them, that the
+	/// scope already holds.</param>
+	/// <returns><paramref name="name"/>, or it followed by the first number from 2 that is free.</returns>
+	private string Unclaimed(string name, HashSet<string> taken)
+	{
+		string candidate = name;
+		for (int suffix = 2; taken.Contains(MemberNameKey(candidate)); suffix++)
+		{
+			candidate = string.Create(CultureInfo.InvariantCulture, $"{name}{suffix}");
+		}
+
+		return candidate;
+	}
+
+	/// <summary>
 	/// Separates a property into the declarations it is made of.
 	/// </summary>
 	/// <param name="property">The property to separate.</param>
 	/// <param name="taken">The names, compared as <see cref="MemberNameKey"/> spells them, that the
-	/// getter's scope already holds; empty where nothing can clash with it.</param>
+	/// accessors' scope already holds; empty where nothing can clash with them.</param>
 	/// <returns>A field, or the accessors, in the order they should be written.</returns>
 	private IEnumerable<AstNode> Separate(PropertyDeclaration property, HashSet<string> taken)
 	{
@@ -1518,7 +1537,8 @@ public abstract class StandardLanguageGenerator : LanguageGeneratorBase
 			string getterName = property.GetterName(MemberNaming);
 			if (taken.Contains(MemberNameKey(getterName)))
 			{
-				getterName = NameStyles.Spell($"get {property.Name ?? "value"}", MemberNaming);
+				// The fallback is invented too, so a member the user named get_x pushes it on again (#519).
+				getterName = Unclaimed(NameStyles.Spell($"get {property.Name ?? "value"}", MemberNaming), taken);
 			}
 
 			FunctionDeclaration getter = new(getterName)
@@ -1540,7 +1560,9 @@ public abstract class StandardLanguageGenerator : LanguageGeneratorBase
 
 		if (property.CanWrite)
 		{
-			FunctionDeclaration setter = new(property.SetterName(MemberNaming))
+			// Checked like the getter: a property Level beside a method SetLevel(double) is ordinary C#,
+			// and Go, Rust and C would otherwise define the method twice (#519).
+			FunctionDeclaration setter = new(Unclaimed(property.SetterName(MemberNaming), taken))
 			{
 				ReturnType = new TypeReference("void"),
 				Visibility = property.Visibility,
