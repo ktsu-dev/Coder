@@ -715,6 +715,26 @@ public sealed class CoderEditorAppTests
 	}
 
 	/// <summary>
+	/// Tests that Copy refuses a document the generator cannot generate, rather than putting the
+	/// generator's error message on the clipboard as if it were source (ktsu-dev/Coder#513).
+	/// </summary>
+	[TestMethod]
+	public void CopyGeneratedCode_RefusesADocumentTheGeneratorCannotGenerate()
+	{
+		DocumentStore store = NewStore();
+		CoderEditorApp app = NewApp(store);
+		string document = WriteDocument(store, new PropertyDeclaration("Count", "int"), PathIn("member"));
+		Assert.IsTrue(app.Open(document), app.Status);
+
+		using ImGuiAppHarness harness = ImGuiAppHarness.Start(app.BuildConfig(), Options);
+		harness.Step(2);
+
+		Assert.IsNotNull(app.GenerationError);
+		Assert.IsFalse(app.CopyGeneratedCode());
+		StringAssert.Contains(app.Status, "Nothing copied", StringComparison.Ordinal);
+	}
+
+	/// <summary>
 	/// Tests that a problem in the pane can be turned into a selection, which is how a user gets from
 	/// "something is missing" to the node that is missing it.
 	/// </summary>
