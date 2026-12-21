@@ -1,10 +1,7 @@
-## v3.20.3 (patch)
+## v3.20.4-pre.1 (prerelease)
 
-Changes since v3.20.2:
+Changes since v3.20.3:
 
-- Address SonarCloud findings on the setter clash fix (Claude)
-- [patch] Keep a property's setter clear of a user method of its name (Claude)
-- Write an inferred string-literal local as std::string and String [patch] (Claude)
-- Align Go fields and constants only within runs gofmt aligns [patch] (Claude)
-- Refuse to copy the generator's error message as generated code [patch] (Claude)
+- Bump YamlDotNet from 18.1.1 to 18.1.2 (dependabot[bot])
+- Bump the ktsu group with 7 updates (dependabot[bot])
 
