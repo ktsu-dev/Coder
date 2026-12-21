@@ -299,6 +299,70 @@ public class RustGeneratedSourceCompilesTests
 	}
 
 	/// <summary>
+	/// Tests that a string constant or static read where an owned <c>String</c> is expected compiles:
+	/// returned, passed as an argument, given to a local, assigned and appended (#497).
+	/// </summary>
+	/// <remarks>
+	/// The storage is a <c>&amp;'static str</c>, because <c>String::from</c> is not a <c>const fn</c>,
+	/// so each of those reads has to be made into a <c>String</c> the way a literal is.
+	/// </remarks>
+	[TestMethod]
+	public void StringConstantsReadAsOwnedStrings_Compile()
+	{
+		if (ToolchainHarness.FindOnPath("--version", "rustc") is null)
+		{
+			Assert.Inconclusive("No Rust compiler on the path, so nothing was compiled.");
+			return;
+		}
+
+		SourceFile file = new("constant_reads");
+		file.Members.Add(new FieldDeclaration("GREETING", "string") { IsStatic = true, IsConstant = true, InitialValue = Literal.Text("hello") });
+		file.Members.Add(new FieldDeclaration("LABEL", "str") { IsStatic = true, InitialValue = Literal.Text("label") });
+		file.Members.Add(new VariableDeclaration("MOTTO", "string") { IsConstant = true, InitialValue = Literal.Text("go") });
+
+		FunctionDeclaration greeting = new("greeting") { ReturnType = "string", IsStatic = true };
+		greeting.Body.Add(new ReturnStatement(new VariableReference("GREETING")));
+		file.Members.Add(greeting);
+
+		FunctionDeclaration label = new("label") { ReturnType = "string", IsStatic = true };
+		label.Body.Add(new ReturnStatement(new VariableReference("LABEL")));
+		file.Members.Add(label);
+
+		FunctionDeclaration shout = new("shout") { ReturnType = "string", IsStatic = true };
+		shout.Parameters.Add(new Parameter("s", "string"));
+		shout.Body.Add(new ReturnStatement(new VariableReference("s")));
+		file.Members.Add(shout);
+
+		FunctionDeclaration loud = new("loud") { ReturnType = "string", IsStatic = true };
+		loud.Body.Add(new ReturnStatement(new CallExpression("shout") { Arguments = { new VariableReference("GREETING") } }));
+		file.Members.Add(loud);
+
+		FunctionDeclaration joined = new("joined") { ReturnType = "string", IsStatic = true };
+		joined.Body.Add(new VariableDeclaration("text", "string") { InitialValue = new VariableReference("GREETING") });
+		joined.Body.Add(new AssignmentStatement(new VariableReference("text"), new VariableReference("MOTTO")));
+		joined.Body.Add(new AssignmentStatement(new VariableReference("text"), new VariableReference("LABEL")) { Operator = AssignmentOperator.AddAssign });
+		joined.Body.Add(new ReturnStatement(new VariableReference("text")));
+		file.Members.Add(joined);
+
+		ToolchainHarness.InTemporaryDirectory(directory =>
+		{
+			string source = new RustGenerator().Generate(file);
+			string allowed = "#![allow(unused_parens, dead_code)]";
+
+			File.WriteAllText(
+				Path.Combine(directory, "constant_reads.rs"),
+				$"{allowed}{Environment.NewLine}{source}");
+
+			(int exitCode, string output) = ToolchainHarness.Run(
+				"rustc",
+				"--crate-type lib --edition 2021 -o constant_reads.rlib constant_reads.rs",
+				directory);
+
+			Assert.AreEqual(0, exitCode, $"rustc rejected the generated source:{Environment.NewLine}{source}{Environment.NewLine}{output}");
+		});
+	}
+
+	/// <summary>
 	/// Tests that bitwise complement and unary plus compile: Rust has neither <c>~</c> nor a unary
 	/// <c>+</c>, so both have to be spelled its way.
 	/// </summary>

@@ -1593,7 +1593,9 @@ public class RustGenerator : StandardLanguageGenerator
 			return;
 		}
 
-		bool owned = value is LiteralExpression<string> && IsOwnedString(target);
+		// A string constant or static is stored as the `&'static str` its literal is, so a read of one
+		// is borrowed as well, and is made into a `String` the same way (#497).
+		bool owned = (value is LiteralExpression<string> || IsBorrowedStringStorage(value)) && IsOwnedString(target);
 
 		if (owned)
 		{
@@ -1716,7 +1718,7 @@ public class RustGenerator : StandardLanguageGenerator
 	private void GenerateAssignmentOrAppend(AssignmentStatement assignment, CodeBlocker code)
 	{
 		if (assignment.Operator == AssignmentOperator.Assign
-			&& assignment.Value is LiteralExpression<string> or ConditionalExpression
+			&& (assignment.Value is LiteralExpression<string> or ConditionalExpression || IsBorrowedStringStorage(assignment.Value))
 			&& StaticType(assignment.Target) is TypeReference targetType
 			&& IsOwnedString(targetType))
 		{
@@ -1729,6 +1731,7 @@ public class RustGenerator : StandardLanguageGenerator
 
 		if (assignment.Operator == AssignmentOperator.AddAssign
 			&& assignment.Value is not LiteralExpression<string>
+			&& !IsBorrowedStringStorage(assignment.Value)
 			&& IsOwnedString(StaticType(assignment.Target))
 			&& IsOwnedString(StaticType(assignment.Value)))
 		{
@@ -1788,6 +1791,68 @@ public class RustGenerator : StandardLanguageGenerator
 	/// How a body names a field of the instance its function was called on.
 	/// </summary>
 	private const string SelfFieldPrefix = "self.";
+
+	/// <summary>
+	/// Reports whether a value is a read of a string constant or static, which is stored borrowed.
+	/// </summary>
+	/// <param name="value">The value to test.</param>
+	/// <returns>
+	/// True for a bare name that no local or parameter binds and that names a string constant or
+	/// static of a file, a namespace or a type, or a variable of a file or a namespace.
+	/// </returns>
+	/// <remarks>
+	/// <see cref="SpellStorageType"/> writes each of those as <c>&amp;'static str</c>, while the AST
+	/// still calls it <c>string</c>, so where an owned <c>String</c> receives it the read has to be
+	/// converted the way a literal is (#497). Where the name is declared more than once and only some
+	/// declarations are storage, nothing is assumed.
+	/// </remarks>
+	private bool IsBorrowedStringStorage(AstNode value)
+	{
+		if (value is not VariableReference reference
+			|| boundLocals.Contains(reference.Name)
+			|| GenerationRoot is null)
+		{
+			return false;
+		}
+
+		bool found = false;
+		foreach (AstNode container in SelfAndDescendants(GenerationRoot))
+		{
+			(IEnumerable<AstNode> members, bool moduleScope) = container switch
+			{
+				SourceFile file => (file.Members, true),
+				NamespaceDeclaration space => (space.Members, true),
+				ClassDeclaration type => (type.Members, false),
+				_ => (Enumerable.Empty<AstNode>(), false),
+			};
+
+			foreach (AstNode member in members)
+			{
+				(string? name, TypeReference? type, bool storage) = member switch
+				{
+					FieldDeclaration field => (field.Name, field.Type, moduleScope || IsAssociatedField(field)),
+					VariableDeclaration variable => (variable.Name, variable.Type
+						?? (variable.InitialValue is Expression initialValue ? StaticType(initialValue) : null), moduleScope),
+					PropertyDeclaration property => (property.Name, property.Type, false),
+					_ => (null, null, false),
+				};
+
+				if (name != reference.Name)
+				{
+					continue;
+				}
+
+				if (!storage || type is not { IsArray: false } || !IsOwnedString(type))
+				{
+					return false;
+				}
+
+				found = true;
+			}
+		}
+
+		return found;
+	}
 
 	/// <summary>
 	/// Reports whether a type is spelled as Rust's owned <c>String</c>.
