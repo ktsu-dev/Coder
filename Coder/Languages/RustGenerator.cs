@@ -2424,7 +2424,9 @@ public class RustGenerator : StandardLanguageGenerator
 		// discriminant goes to the variant it names, because the constant is of the enumeration's own
 		// type and the type's layout is what the discriminant is being evaluated for.
 		Dictionary<string, string> aliases = FindEnumAliases(enumDecl);
-		string Discriminant(string sibling) => $"{name}::{EscapeIdentifier(aliases.GetValueOrDefault(sibling, sibling))} as {discriminant}";
+		// Parenthesised because `as` binds tighter than anything around it: `X as isize << 1` reads
+		// `<<` as the start of generic arguments, and `-X as isize` negates the variant (#396).
+		string Discriminant(string sibling) => $"({name}::{EscapeIdentifier(aliases.GetValueOrDefault(sibling, sibling))} as {discriminant})";
 
 		using (Scope body = new(code))
 		{
