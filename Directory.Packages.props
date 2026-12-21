@@ -6,12 +6,12 @@
     <PackageVersion Include="Hexa.NET.ImGui" Version="2.2.9" />
     <PackageVersion Include="Hexa.NET.ImNodes" Version="2.2.9" />
     <PackageVersion Include="Testably.Abstractions.FileSystem.Interface" Version="11.1.0" />
-    <PackageVersion Include="ktsu.Essentials" Version="2.12.0" />
-    <PackageVersion Include="ktsu.Essentials.FileSystemProviders.Native" Version="2.12.0" />
-    <PackageVersion Include="ktsu.Essentials.PersistenceProviders.ConfigHome" Version="2.12.0" />
-    <PackageVersion Include="ktsu.Essentials.SerializationProviders.Yaml" Version="2.12.0" />
+    <PackageVersion Include="ktsu.Essentials" Version="2.12.1" />
+    <PackageVersion Include="ktsu.Essentials.FileSystemProviders.Native" Version="2.12.1" />
+    <PackageVersion Include="ktsu.Essentials.PersistenceProviders.ConfigHome" Version="2.12.1" />
+    <PackageVersion Include="ktsu.Essentials.SerializationProviders.Yaml" Version="2.12.1" />
     <PackageVersion Include="ktsu.ImGui.App" Version="4.0.0" />
-    <PackageVersion Include="ktsu.UndoRedo" Version="3.5.0" />
+    <PackageVersion Include="ktsu.UndoRedo" Version="3.5.1" />
     <PackageVersion Include="ktsu.ImGui.App.Testing" Version="4.0.0" />
     <PackageVersion Include="ktsu.ImGui.SyntaxHighlighting" Version="4.0.0" />
     <PackageVersion Include="ktsu.SyntaxHighlighting" Version="4.0.0" />
@@ -19,8 +19,8 @@
     <PackageVersion Include="ktsu.ImGui.Widgets" Version="4.0.0" />
     <PackageVersion Include="ktsu.ImGui.NodeEditor" Version="4.0.0" />
     <PackageVersion Include="ktsu.ForceDirectedLayout" Version="4.0.0" />
-    <PackageVersion Include="ktsu.CodeBlocker" Version="2.4.4" />
-    <PackageVersion Include="ktsu.DeepClone" Version="2.8.1" />
+    <PackageVersion Include="ktsu.CodeBlocker" Version="2.4.5" />
+    <PackageVersion Include="ktsu.DeepClone" Version="2.8.3" />
     <PackageVersion Include="Microsoft.Extensions.DependencyInjection" Version="11.0.1" />
     <PackageVersion Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="11.0.1" />
     <PackageVersion Include="Microsoft.Testing.Extensions.CrashDump" Version="1.7.2" />
