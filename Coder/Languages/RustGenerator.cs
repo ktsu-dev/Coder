@@ -724,6 +724,11 @@ public class RustGenerator : StandardLanguageGenerator
 			WriteInexpressible(code, underivable);
 		}
 
+		if (DerivesDefault(classDecl))
+		{
+			code.WriteLine("#[derive(Default)]");
+		}
+
 		code.Write($"{SpellVisibilityOf(classDecl)}struct {name}{SpellParameterDeclarations(classDecl.TypeParameters)} ");
 
 		using Scope body = new(code);
@@ -873,6 +878,83 @@ public class RustGenerator : StandardLanguageGenerator
 		}
 
 		return false;
+	}
+
+	/// <summary>
+	/// Decides whether a struct derives <c>Default</c>, because a constructor leaves a field of its
+	/// type unset.
+	/// </summary>
+	/// <param name="classDecl">The struct being written.</param>
+	/// <returns>True when a constructor somewhere in the document reaches it through a field it value-initialises.</returns>
+	/// <remarks>
+	/// A field a constructor does not set is written <c>Default::default()</c> (#344), which names
+	/// the field's type and compiles only where that type implements <c>Default</c> (#493). So a
+	/// struct such a field holds derives it, and so does every struct that one holds, since the
+	/// derive does not compile otherwise. A struct nothing value-initialises derives nothing, for
+	/// the reason <see cref="GenerateClassDeclaration"/> gives. Where a field reaches something that
+	/// cannot derive (an interface, or a type the document does not declare), nothing derives on
+	/// its account.
+	/// </remarks>
+	private bool DerivesDefault(ClassDeclaration classDecl)
+	{
+		if (classDecl.Name is not string name)
+		{
+			return false;
+		}
+
+		Dictionary<string, AstNode> declared = DerivationLookup(classDecl);
+
+		IEnumerable<ClassDeclaration> constructed = declared.Values
+			.OfType<ClassDeclaration>()
+			.Where(type => type.Kind != TypeDeclarationKind.Interface
+				&& type.Members.OfType<FunctionDeclaration>().Any(function => function.Kind == FunctionKind.Constructor));
+
+		foreach (ClassDeclaration type in constructed)
+		{
+			HashSet<string> parameters = new(type.TypeParameters.Select(parameter => parameter.Name), StringComparer.Ordinal);
+			foreach (TypeReference fieldType in ValueInitialisableFieldTypes(type))
+			{
+				HashSet<string> reached = new(StringComparer.Ordinal);
+				if (UnderivableReason(fieldType, parameters, declared, reached) is null && reached.Contains(name))
+				{
+					return true;
+				}
+			}
+		}
+
+		return false;
+	}
+
+	/// <summary>
+	/// The types of the fields a constructor of a struct may leave to be value-initialised.
+	/// </summary>
+	/// <param name="classDecl">The struct.</param>
+	/// <returns>The base, when there is one, then each instance field that declares no starting value.</returns>
+	/// <remarks>
+	/// A field with a declared starting value starts there rather than at its zero value, so it asks
+	/// nothing of its type.
+	/// </remarks>
+	private static IEnumerable<TypeReference> ValueInitialisableFieldTypes(ClassDeclaration classDecl)
+	{
+		if (classDecl.BaseType is TypeReference baseType)
+		{
+			yield return baseType;
+		}
+
+		foreach (AstNode member in classDecl.Members)
+		{
+			TypeReference? type = member switch
+			{
+				VariableDeclaration { InitialValue: null } field => field.Type,
+				FieldDeclaration { InitialValue: null } field when !IsAssociatedField(field) => field.Type,
+				_ => null,
+			};
+
+			if (type is not null)
+			{
+				yield return type;
+			}
+		}
 	}
 
 	/// <summary>
@@ -1450,6 +1532,7 @@ public class RustGenerator : StandardLanguageGenerator
 		if (funcDecl.Kind == FunctionKind.Constructor)
 		{
 			code.Write(" -> Self");
+			WriteDefaultBounds(funcDecl, code);
 		}
 		else if (ReturnsAValue(funcDecl))
 		{
@@ -1924,6 +2007,104 @@ public class RustGenerator : StandardLanguageGenerator
 		GenerateConstructionExpression(value, code);
 		code.WriteLine();
 	}
+
+	/// <summary>
+	/// Bounds the type parameters a constructor value-initialises a field of by <c>Default</c>.
+	/// </summary>
+	/// <param name="funcDecl">The constructor.</param>
+	/// <param name="code">The writer to emit into.</param>
+	/// <remarks>
+	/// A field the constructor does not set is written <c>Default::default()</c>, which a bare
+	/// type parameter does not implement unless it is bounded by it (#493). The bound goes on the
+	/// constructor rather than on the impl, so the struct's other functions still take any type.
+	/// A parameter already declared constructible is bounded by <c>Default</c> on the impl, so it
+	/// is not repeated.
+	/// </remarks>
+	private void WriteDefaultBounds(FunctionDeclaration funcDecl, CodeBlocker code)
+	{
+		if (constructedType is null || constructedType.TypeParameters.Count == 0)
+		{
+			return;
+		}
+
+		HashSet<string> declaredTypes = new(DeclaredTypes(GenerationRoot).Select(type => type.Name).OfType<string>(), StringComparer.Ordinal);
+		if (constructedType.Name is string constructedName)
+		{
+			declaredTypes.Add(constructedName);
+		}
+
+		List<TypeReference> defaulted = [.. ValueInitialisedFieldTypes(funcDecl, constructedType)];
+
+		string[] bounded =
+		[
+			.. constructedType.TypeParameters
+				.Where(parameter => !parameter.Constraints.Any(constraint => constraint.Kind == TypeConstraintKind.Constructible))
+				.Select(parameter => parameter.Name)
+				.Where(parameter => defaulted.Any(type => NeedsDefaultOf(type, parameter, declaredTypes))),
+		];
+
+		if (bounded.Length > 0)
+		{
+			code.Write($" where {string.Join(", ", bounded.Select(parameter => $"{parameter}: Default"))}");
+		}
+	}
+
+	/// <summary>
+	/// The types of the fields a constructor writes <c>Default::default()</c> for.
+	/// </summary>
+	/// <param name="funcDecl">The constructor.</param>
+	/// <param name="classDecl">The struct it builds.</param>
+	/// <returns>The type of each field it value-initialises, the base included.</returns>
+	private static IEnumerable<TypeReference> ValueInitialisedFieldTypes(FunctionDeclaration funcDecl, ClassDeclaration classDecl)
+	{
+		Dictionary<string, TypeReference> types = new(StringComparer.Ordinal);
+		HashSet<string> declaredValues = new(StringComparer.Ordinal);
+
+		if (classDecl.BaseType is TypeReference baseType)
+		{
+			types[BaseMemberName] = baseType;
+		}
+
+		foreach (AstNode member in classDecl.Members)
+		{
+			(string? name, TypeReference? type, Expression? value) = member switch
+			{
+				VariableDeclaration field => (field.Name, field.Type, field.InitialValue),
+				FieldDeclaration field when !IsAssociatedField(field) => (field.Name, field.Type, field.InitialValue),
+				_ => (null, null, null),
+			};
+
+			if (name is not null && type is not null)
+			{
+				types.TryAdd(name, type);
+				if (value is not null)
+				{
+					declaredValues.Add(name);
+				}
+			}
+		}
+
+		foreach ((string field, TypeReference type) in types)
+		{
+			MemberInitialiser? initialiser = funcDecl.Initialisers.FirstOrDefault(candidate => candidate.Name == field);
+			bool valueInitialised = initialiser is null ? !declaredValues.Contains(field) : initialiser.Value is null;
+			if (valueInitialised)
+			{
+				yield return type;
+			}
+		}
+	}
+
+	/// <summary>
+	/// Reports whether <c>Default::default()</c> of a type asks a type parameter for a <c>Default</c>.
+	/// </summary>
+	/// <param name="type">The field type.</param>
+	/// <param name="parameter">The type parameter.</param>
+	/// <param name="declaredTypes">The structs the document declares, whose derived <c>Default</c> asks it of their arguments.</param>
+	/// <returns>True when the type is the parameter, or a declared struct written over it.</returns>
+	private static bool NeedsDefaultOf(TypeReference type, string parameter, HashSet<string> declaredTypes) =>
+		type.Name == parameter
+		|| (declaredTypes.Contains(type.Name) && type.TypeArguments.Any(argument => NeedsDefaultOf(argument, parameter, declaredTypes)));
 
 	/// <summary>
 	/// The names of the fields every instance of a struct holds, as its literal has to name them.
@@ -2412,7 +2593,14 @@ public class RustGenerator : StandardLanguageGenerator
 		}
 
 		string name = enumDecl.Name ?? "UnnamedEnum";
-		code.WriteLine("#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]");
+
+		// Default is derived so that a constructor leaving a field of this type unset, which writes
+		// Default::default() for it, compiles (#493). A derived Default needs a variant to name, so
+		// an enumeration with none derives without it.
+		bool derivesDefault = enumDecl.Members.Count > 0;
+		code.WriteLine(derivesDefault
+			? "#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]"
+			: "#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]");
 		code.Write($"{SpellVisibilityOf(enumDecl)}enum {name} ");
 
 		// A variant is not a value in a discriminant, so one naming another is cast to the
@@ -2436,6 +2624,13 @@ public class RustGenerator : StandardLanguageGenerator
 				{
 					previous = memberName;
 					continue;
+				}
+
+				// The first member is the zero value, as every other target starts an enumeration
+				// at it. It cannot be an alias, since an alias repeats an earlier member.
+				if (previous is null)
+				{
+					code.WriteLine("#[default]");
 				}
 
 				code.Write(EscapeIdentifier(memberName));
