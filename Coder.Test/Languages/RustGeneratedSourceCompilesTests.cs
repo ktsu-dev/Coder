@@ -161,6 +161,53 @@ public class RustGeneratedSourceCompilesTests
 	}
 
 	/// <summary>
+	/// Tests that a local marked inferred but with no initialiser is annotated with the type it was
+	/// given, which is all there is to infer from, and compiles and runs; and that
+	/// <c>Box&lt;dyn Any&gt;</c> is left for a local with neither a type nor an initialiser (#407).
+	/// </summary>
+	[TestMethod]
+	public void InferredLocalsWithoutAnInitialiser_CompileAndRun()
+	{
+		FunctionDeclaration next = new("next") { ReturnType = "int", Visibility = Visibility.Public };
+		next.Body.Add(new VariableDeclaration("untyped") { IsTypeInferred = true });
+		next.Body.Add(new VariableDeclaration("x", "int") { IsTypeInferred = true });
+		next.Body.Add(new VariableDeclaration("started", "int", Literal.Number(2)) { IsTypeInferred = true });
+		next.Body.Add(new AssignmentStatement(new VariableReference("x"), Literal.Number(5)));
+		next.Body.Add(new ReturnStatement(new BinaryExpression(new VariableReference("x"), BinaryOperator.Add, new VariableReference("started"))));
+
+		SourceFile file = new("locals");
+		file.Members.Add(next);
+		string source = new RustGenerator().Generate(file);
+
+		Assert.Contains("let mut x: i32;", source, StringComparison.Ordinal, source);
+		Assert.Contains("let mut untyped: Box<dyn std::any::Any>;", source, StringComparison.Ordinal, source);
+
+		if (ToolchainHarness.FindOnPath("--version", "rustc") is null)
+		{
+			Assert.Inconclusive("No Rust compiler on the path, so nothing was compiled.");
+			return;
+		}
+
+		ToolchainHarness.InTemporaryDirectory(directory =>
+		{
+			string allowed = "#![allow(dead_code, unused_variables, unused_mut, unused_parens)]";
+			string main = "fn main() { std::process::exit(next() - 7); }";
+
+			File.WriteAllText(
+				Path.Combine(directory, "locals.rs"),
+				$"{allowed}{Environment.NewLine}{source}{Environment.NewLine}{main}{Environment.NewLine}");
+
+			(int exitCode, string output) = ToolchainHarness.Run("rustc", "--edition 2021 -o locals locals.rs", directory);
+
+			Assert.AreEqual(0, exitCode, $"rustc rejected the generated source:{Environment.NewLine}{source}{Environment.NewLine}{output}");
+
+			(exitCode, output) = ToolchainHarness.Run(Path.Combine(directory, "locals"), string.Empty, directory);
+
+			Assert.AreEqual(0, exitCode, $"next() did not return 7:{Environment.NewLine}{output}");
+		});
+	}
+
+	/// <summary>
 	/// Tests that <c>&lt;</c> and <c>&gt;=</c> between two strings, and between a string and a literal
 	/// on either side, compile and order by content: Rust compares a <c>String</c> with a
 	/// <c>String</c> or a <c>&amp;str</c> with a <c>&amp;str</c>, but not one with the other (#372).

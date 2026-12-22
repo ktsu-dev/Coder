@@ -270,11 +270,18 @@ public abstract class LanguageGeneratorBase : ILanguageGenerator
 	/// back: C# has no natural type for <c>[1, 2]</c> (CS9176), Go none for <c>{1, 2}</c>, and C++
 	/// and Rust infer an <c>std::initializer_list</c> and an array where a list was declared. Such a
 	/// declaration keeps the type it was given even when it was marked inferred (#447).
+	/// <para>
+	/// A declaration with no initialiser has nothing to infer from, so it says the type it was given
+	/// whatever it asked for, as C#, Go and C always did (#355, #407). Only a declaration with neither
+	/// a type nor an initialiser is left to each language's fallback.
+	/// </para>
 	/// </remarks>
 	protected static bool InfersType(VariableDeclaration varDecl)
 	{
 		Ensure.NotNull(varDecl);
-		return varDecl.IsTypeInferred && !(varDecl.Type is not null && IsTypelessList(varDecl.InitialValue));
+		return varDecl.IsTypeInferred
+			&& varDecl.InitialValue is not null
+			&& !(varDecl.Type is not null && IsTypelessList(varDecl.InitialValue));
 	}
 
 	/// <summary>
