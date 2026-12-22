@@ -941,19 +941,18 @@ public class RustGenerator : StandardLanguageGenerator
 			yield return baseType;
 		}
 
-		foreach (AstNode member in classDecl.Members)
-		{
-			TypeReference? type = member switch
+		IEnumerable<TypeReference> fieldTypes = classDecl.Members
+			.Select(member => member switch
 			{
 				VariableDeclaration { InitialValue: null } field => field.Type,
 				FieldDeclaration { InitialValue: null } field when !IsAssociatedField(field) => field.Type,
 				_ => null,
-			};
+			})
+			.OfType<TypeReference>();
 
-			if (type is not null)
-			{
-				yield return type;
-			}
+		foreach (TypeReference type in fieldTypes)
+		{
+			yield return type;
 		}
 	}
 
