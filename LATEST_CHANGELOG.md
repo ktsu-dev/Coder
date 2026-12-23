@@ -1,7 +1,6 @@
-## v3.20.4-pre.1 (prerelease)
+## v3.20.4-pre.2 (prerelease)
 
-Changes since v3.20.3:
+Changes since v3.20.4-pre.1:
 
-- Bump YamlDotNet from 18.1.1 to 18.1.2 (dependabot[bot])
-- Bump the ktsu group with 7 updates (dependabot[bot])
+- Bump Polyfill from 12.0.0 to 12.1.0 (dependabot[bot])
 
