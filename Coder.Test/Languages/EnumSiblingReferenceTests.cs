@@ -172,6 +172,106 @@ public class EnumSiblingReferenceTests
 	}
 
 	/// <summary>
+	/// Tests that Rust parenthesises the cast a sibling reference becomes, so a shift after it is not
+	/// read as generic arguments and a negation before it applies to the number rather than the
+	/// variant (#396).
+	/// </summary>
+	/// <param name="underlying">The enumeration's underlying type, or null for none.</param>
+	/// <param name="cast">The type Rust reads the discriminant as.</param>
+	[TestMethod]
+	[DataRow("int", "i32")]
+	[DataRow(null, "isize")]
+	public void Rust_ValuesShiftingOrNegatingMembers_CompileAndRun(string? underlying, string cast)
+	{
+		if (ToolchainHarness.FindOnPath("--version", "rustc") is null)
+		{
+			Assert.Inconclusive("No Rust compiler on the path, so nothing was compiled.");
+			return;
+		}
+
+		string driver = $$"""
+
+			fn main() {
+				println!("{} {}", Flags::All as {{cast}}, Flags::Back as {{cast}});
+			}
+
+			""";
+
+		ToolchainHarness.InTemporaryDirectory(directory =>
+		{
+			string source = new RustGenerator().Generate(FlagsFile("flags", underlying));
+			string allowed = "#![allow(dead_code, unused_parens)]";
+			File.WriteAllText(Path.Combine(directory, "flags.rs"), $"{allowed}{Environment.NewLine}{source}{driver}");
+
+			string program = OperatingSystem.IsWindows() ? "flags.exe" : "flags";
+			(int built, string output) = ToolchainHarness.Run("rustc", $"--edition 2021 -o {program} flags.rs", directory);
+			Assert.AreEqual(0, built, $"rustc rejected the generated source:{Environment.NewLine}{source}{Environment.NewLine}{output}");
+
+			(int ran, string printed) = ToolchainHarness.Run(Path.Combine(directory, program), string.Empty, directory);
+			Assert.AreEqual(0, ran, printed);
+			Assert.AreEqual("3 -2", printed.Trim(), source);
+		});
+	}
+
+	/// <summary>
+	/// Tests that JavaScript parenthesises a negative value it hands a later member, so negating it
+	/// is not written <c>--1</c>, a syntax error that stops the module loading (#396).
+	/// </summary>
+	[TestMethod]
+	public void JavaScript_ValuesShiftingOrNegatingMembers_LoadAndRun()
+	{
+		string? node = ToolchainHarness.FindOnPath("--version", "node");
+		if (node is null)
+		{
+			Assert.Inconclusive("No Node.js runtime on the path, so nothing was run.");
+			return;
+		}
+
+		EnumDeclaration signs = new("Signs");
+		signs.Members.Add(new EnumMember("A") { Value = "-1" });
+		signs.Members.Add(new EnumMember("B") { Value = "-A" });
+
+		SourceFile file = FlagsFile("flags");
+		file.Members.Add(signs);
+
+		ToolchainHarness.InTemporaryDirectory(directory =>
+		{
+			string source = new JavaScriptGenerator().Generate(file);
+			string path = Path.Combine(directory, "flags.mjs");
+			File.WriteAllText(path, $"{source}console.log(Flags.All, Flags.Back, Signs.B);\n");
+
+			(int exitCode, string output) = ToolchainHarness.Run(node, path, directory);
+			Assert.AreEqual(0, exitCode, $"Node.js could not load the generated source:{Environment.NewLine}{source}{Environment.NewLine}{output}");
+			Assert.AreEqual("3 -2 1", output.Trim(), source);
+		});
+	}
+
+	/// <summary>
+	/// Builds <c>Flags</c> with <c>Read = 1</c>, <c>Write = 2</c>, <c>All = (Write &lt;&lt; 1) - 1</c>
+	/// and <c>Back = -Write</c>: the "all flags" idiom and a negated member.
+	/// </summary>
+	/// <param name="name">The file's name.</param>
+	/// <param name="underlying">The enumeration's underlying type, or null for none.</param>
+	/// <returns>The file to generate.</returns>
+	private static SourceFile FlagsFile(string name, string? underlying = null)
+	{
+		EnumDeclaration flags = new("Flags");
+		if (underlying is not null)
+		{
+			flags.UnderlyingType = underlying;
+		}
+
+		flags.Members.Add(new EnumMember("Read") { Value = "1" });
+		flags.Members.Add(new EnumMember("Write") { Value = "2" });
+		flags.Members.Add(new EnumMember("All") { Value = "(Write << 1) - 1" });
+		flags.Members.Add(new EnumMember("Back") { Value = "-Write" });
+
+		SourceFile file = new(name);
+		file.Members.Add(flags);
+		return file;
+	}
+
+	/// <summary>
 	/// Tests that a reference already qualified by whoever wrote it, or a word that only contains a
 	/// member's name, is left as it is.
 	/// </summary>

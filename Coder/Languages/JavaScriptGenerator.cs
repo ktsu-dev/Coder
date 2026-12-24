@@ -338,9 +338,10 @@ public class JavaScriptGenerator : StandardLanguageGenerator
 
 			if (member.Name is not null)
 			{
+				// A negative number is parenthesised too, so negating it is not `--1` (#396).
 				written.TryAdd(
 					member.Name,
-					long.TryParse(resolved, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out _) ? resolved : $"({resolved})");
+					long.TryParse(resolved, NumberStyles.None, CultureInfo.InvariantCulture, out _) ? resolved : $"({resolved})");
 			}
 		}
 	}
