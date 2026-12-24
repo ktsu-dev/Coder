@@ -379,6 +379,62 @@ public class CppGeneratedSourceCompilesTests
 	}
 
 	/// <summary>
+	/// Tests that a local marked inferred but with no initialiser says the type it was given, which
+	/// is all there is to infer from, and compiles and runs; and that <c>std::any</c> is left for a
+	/// local with neither a type nor an initialiser (#407).
+	/// </summary>
+	[TestMethod]
+	public void InferredLocalsWithoutAnInitialiser_CompileAndRun()
+	{
+		FunctionDeclaration next = new("next") { ReturnType = "int" };
+		next.Body.Add(new VariableDeclaration("x", "int") { IsTypeInferred = true });
+		next.Body.Add(new VariableDeclaration("started", "int", Literal.Number(2)) { IsTypeInferred = true });
+		next.Body.Add(new AssignmentStatement(new VariableReference("x"), Literal.Number(5)));
+		next.Body.Add(new ReturnStatement(new BinaryExpression(new VariableReference("x"), BinaryOperator.Add, new VariableReference("started"))));
+
+		SourceFile file = new("locals") { IsHeader = true };
+		file.Members.Add(next);
+		string header = new CppGenerator().Generate(file);
+
+		Assert.Contains("int x;", header, StringComparison.Ordinal, header);
+		Assert.Contains("auto started = 2;", header, StringComparison.Ordinal, header);
+
+		// Spelled only, not compiled: the header does not include <any> for it, which is its own gap.
+		FunctionDeclaration untyped = new("untyped") { ReturnType = "void" };
+		untyped.Body.Add(new VariableDeclaration("u") { IsTypeInferred = true });
+		SourceFile fallback = new("fallback") { IsHeader = true };
+		fallback.Members.Add(untyped);
+		string fallbackHeader = new CppGenerator().Generate(fallback);
+		Assert.Contains("std::any u;", fallbackHeader, StringComparison.Ordinal, fallbackHeader);
+
+		string? compiler = ToolchainHarness.FindOnPath("--version", Compilers);
+		if (compiler is null)
+		{
+			Assert.Inconclusive("No C++ compiler on the path, so nothing was compiled.");
+			return;
+		}
+
+		ToolchainHarness.InTemporaryDirectory(directory =>
+		{
+			File.WriteAllText(Path.Combine(directory, "locals.h"), header);
+			File.WriteAllText(
+				Path.Combine(directory, "driver.cpp"),
+				$"#include \"locals.h\"{Environment.NewLine}{Environment.NewLine}int main() {{ return next() - 7; }}{Environment.NewLine}");
+
+			(int exitCode, string output) = ToolchainHarness.Run(
+				compiler,
+				"-std=c++20 -Wall -Wextra -pedantic -Werror -Wno-unused-variable driver.cpp -o driver",
+				directory);
+
+			Assert.AreEqual(0, exitCode, $"{compiler} rejected the generated header:{Environment.NewLine}{output}{Environment.NewLine}{header}");
+
+			(exitCode, output) = ToolchainHarness.Run(Path.Combine(directory, "driver"), string.Empty, directory);
+
+			Assert.AreEqual(0, exitCode, $"next() did not return 7:{Environment.NewLine}{output}");
+		});
+	}
+
+	/// <summary>
 	/// Builds a header declaring an array in each position one with no bound may stand in.
 	/// </summary>
 	/// <returns>The file to generate.</returns>
