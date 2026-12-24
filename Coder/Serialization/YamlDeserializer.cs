@@ -46,16 +46,59 @@ public partial class YamlDeserializer
 			return null;
 		}
 
-		// Process the first node type found
-		(string nodeType, object nodeData) = rootDict.First();
 		try
 		{
+			(string nodeType, object nodeData) = SingleNode(rootDict);
 			return DeserializeNode(nodeType, nodeData);
 		}
 		catch (InvalidDataException ex)
 		{
 			throw UnreadableDocument.Described(ex);
 		}
+	}
+
+	/// <summary>
+	/// Gets the one node a mapping that must hold exactly one was written as.
+	/// </summary>
+	/// <typeparam name="TKey">The type of the mapping's keys.</typeparam>
+	/// <param name="entry">The mapping: a sequence entry, a document root or an expression slot.</param>
+	/// <returns>The node's key and what was written under it.</returns>
+	/// <exception cref="InvalidDataException">The mapping does not hold exactly one key.</exception>
+	/// <remarks>
+	/// Taking the first key and stepping over the rest lost a node without a word whenever the
+	/// <c>-</c> was left off the second of two entries, and the editor's next save erased it from
+	/// disk. Whether it survived also depended on where the entry sat, since some readers walked every
+	/// key and others took only the first. Refusing the entry is the one answer that is the same
+	/// everywhere and loses nothing (ktsu-dev/Coder#514).
+	/// </remarks>
+	private static (string NodeType, object NodeData) SingleNode<TKey>(IReadOnlyDictionary<TKey, object> entry)
+		where TKey : notnull
+	{
+		if (entry.Count != 1)
+		{
+			string found = string.Join(", ", entry.Keys.Select(key => $"'{key}'"));
+			throw UnreadableDocument.Value($"expected one node, found {found}");
+		}
+
+		(TKey nodeType, object nodeData) = entry.First();
+		return (nodeType.ToString() ?? string.Empty, nodeData);
+	}
+
+	/// <summary>
+	/// Reads the one node a mapping holds, answering <see langword="null"/> for an empty one.
+	/// </summary>
+	/// <param name="entry">The mapping.</param>
+	/// <returns>The node read, or <see langword="null"/>.</returns>
+	/// <exception cref="InvalidDataException">The mapping holds more than one key.</exception>
+	private AstNode? DeserializeSingleNode(Dictionary<object, object> entry)
+	{
+		if (entry.Count == 0)
+		{
+			return null;
+		}
+
+		(string nodeType, object nodeData) = SingleNode(entry);
+		return DeserializeNode(nodeType, nodeData);
 	}
 
 	/// <summary>
@@ -257,8 +300,8 @@ public partial class YamlDeserializer
 		{
 			foreach (Dictionary<object, object> initialiserDict in Mappings(initialisers))
 			{
-				(object initialiserType, object initialiserData) = initialiserDict.First();
-				if (DeserializeNode(initialiserType.ToString() ?? string.Empty, initialiserData) is MemberInitialiser member)
+				(string initialiserType, object initialiserData) = SingleNode(initialiserDict);
+				if (DeserializeNode(initialiserType, initialiserData) is MemberInitialiser member)
 				{
 					funcDecl.Initialisers.Add(member);
 				}
@@ -343,15 +386,7 @@ public partial class YamlDeserializer
 			return null;
 		}
 
-		foreach ((object nodeType, object nodeData) in dict)
-		{
-			if (DeserializeNode(nodeType.ToString() ?? string.Empty, nodeData) is T node)
-			{
-				return node;
-			}
-		}
-
-		return null;
+		return DeserializeSingleNode(dict) as T;
 	}
 
 	/// <summary>
@@ -401,13 +436,10 @@ public partial class YamlDeserializer
 					continue;
 				}
 
-				foreach ((object statementType, object statementData) in statementDict)
+				AstNode? statement = DeserializeSingleNode(statementDict);
+				if (statement != null)
 				{
-					AstNode? statement = DeserializeNode(statementType.ToString() ?? string.Empty, statementData);
-					if (statement != null)
-					{
-						entryPoint.Body.Add(statement);
-					}
+					entryPoint.Body.Add(statement);
 				}
 			}
 		}
@@ -449,13 +481,10 @@ public partial class YamlDeserializer
 		{
 			if (stmtObj is Dictionary<object, object> stmtDict)
 			{
-				foreach ((object stmtType, object stmtData) in stmtDict)
+				AstNode? stmt = DeserializeSingleNode(stmtDict);
+				if (stmt != null)
 				{
-					AstNode? stmt = DeserializeNode(stmtType.ToString() ?? string.Empty, stmtData);
-					if (stmt != null)
-					{
-						funcDecl.Body.Add(stmt);
-					}
+					funcDecl.Body.Add(stmt);
 				}
 			}
 		}
@@ -547,8 +576,8 @@ public partial class YamlDeserializer
 		if (dict.TryGetValue(ValueKey, out object? valueObj) &&
 			valueObj is Dictionary<object, object> valueDict && valueDict.Count > 0)
 		{
-			(object valueType, object valueData) = valueDict.First();
-			initialiser.Value = DeserializeNode(valueType.ToString() ?? string.Empty, valueData) as Expression;
+			(string valueType, object valueData) = SingleNode(valueDict);
+			initialiser.Value = DeserializeNode(valueType, valueData) as Expression;
 		}
 
 		DeserializeMetadata(initialiser, dict);
@@ -569,8 +598,8 @@ public partial class YamlDeserializer
 		{
 			foreach (Dictionary<object, object> argumentDict in Mappings(arguments))
 			{
-				(object argumentType, object argumentData) = argumentDict.First();
-				if (DeserializeNode(argumentType.ToString() ?? string.Empty, argumentData) is AstNode node)
+				(string argumentType, object argumentData) = SingleNode(argumentDict);
+				if (DeserializeNode(argumentType, argumentData) is AstNode node)
 				{
 					construction.Arguments.Add(node);
 				}
@@ -610,8 +639,8 @@ public partial class YamlDeserializer
 		{
 			foreach (Dictionary<object, object> argumentDict in Mappings(arguments))
 			{
-				(object argumentType, object argumentData) = argumentDict.First();
-				if (DeserializeNode(argumentType.ToString() ?? string.Empty, argumentData) is AstNode node)
+				(string argumentType, object argumentData) = SingleNode(argumentDict);
+				if (DeserializeNode(argumentType, argumentData) is AstNode node)
 				{
 					callExpr.Arguments.Add(node);
 				}
@@ -693,8 +722,8 @@ public partial class YamlDeserializer
 		{
 			foreach (Dictionary<object, object> memberDict in Mappings(members))
 			{
-				(object memberType, object memberData) = memberDict.First();
-				if (DeserializeNode(memberType.ToString() ?? string.Empty, memberData) is EnumMember value)
+				(string memberType, object memberData) = SingleNode(memberDict);
+				if (DeserializeNode(memberType, memberData) is EnumMember value)
 				{
 					enumDecl.Members.Add(value);
 				}
@@ -766,12 +795,9 @@ public partial class YamlDeserializer
 				continue;
 			}
 
-			foreach ((object statementType, object statementData) in statementDict)
+			if (DeserializeSingleNode(statementDict) is AstNode statement)
 			{
-				if (DeserializeNode(statementType.ToString() ?? string.Empty, statementData) is AstNode statement)
-				{
-					statements.Add(statement);
-				}
+				statements.Add(statement);
 			}
 		}
 	}
@@ -797,8 +823,8 @@ public partial class YamlDeserializer
 		if (dict.TryGetValue("initialValue", out object? initialObj) &&
 			initialObj is Dictionary<object, object> initialDict && initialDict.Count > 0)
 		{
-			(object valueType, object valueData) = initialDict.First();
-			field.InitialValue = DeserializeNode(valueType.ToString() ?? string.Empty, valueData) as Expression;
+			(string valueType, object valueData) = SingleNode(initialDict);
+			field.InitialValue = DeserializeNode(valueType, valueData) as Expression;
 		}
 
 		DeserializeMetadata(field, dict);
@@ -925,8 +951,8 @@ public partial class YamlDeserializer
 
 		foreach (Dictionary<object, object> memberDict in Mappings(members))
 		{
-			(object memberType, object memberData) = memberDict.First();
-			if (DeserializeNode(memberType.ToString() ?? string.Empty, memberData) is AstNode node)
+			(string memberType, object memberData) = SingleNode(memberDict);
+			if (DeserializeNode(memberType, memberData) is AstNode node)
 			{
 				into.Add(node);
 			}
@@ -1176,13 +1202,10 @@ public partial class YamlDeserializer
 				continue;
 			}
 
-			foreach ((object memberType, object memberData) in memberDict)
+			AstNode? member = DeserializeSingleNode(memberDict);
+			if (member != null)
 			{
-				AstNode? member = DeserializeNode(memberType.ToString() ?? string.Empty, memberData);
-				if (member != null)
-				{
-					classDecl.Members.Add(member);
-				}
+				classDecl.Members.Add(member);
 			}
 		}
 	}
@@ -1264,7 +1287,7 @@ public partial class YamlDeserializer
 				param.DefaultValue = dict.TryGetValue("defaultValue", out object? defaultObj)
 					&& defaultObj is Dictionary<object, object> defaultDict
 					&& defaultDict.Count > 0
-					? DeserializeNode(defaultDict.First().Key.ToString() ?? string.Empty, defaultDict.First().Value) as Expression
+					? DeserializeSingleNode(defaultDict) as Expression
 					: Parameter.ParseDefaultValue(ReadString(dict, "defaultValue"), param.Type);
 			}
 
@@ -1282,11 +1305,9 @@ public partial class YamlDeserializer
 		{
 			if (dict.TryGetValue("expression", out object? exprObj) && exprObj is Dictionary<object, object> exprDict)
 			{
-				foreach ((object exprType, object exprData) in exprDict)
+				if (exprDict.Count > 0)
 				{
-					AstNode? expr = DeserializeNode(exprType.ToString() ?? string.Empty, exprData);
-					returnStmt.SetExpression(expr);
-					break; // Only one expression in a return statement
+					returnStmt.SetExpression(DeserializeSingleNode(exprDict));
 				}
 			}
 
@@ -1307,14 +1328,9 @@ public partial class YamlDeserializer
 			// Deserialize left operand
 			if (dict.TryGetValue("left", out object? leftObj) && leftObj is Dictionary<object, object> leftDict)
 			{
-				foreach ((object leftType, object leftData) in leftDict)
+				if (DeserializeSingleNode(leftDict) is Expression leftExpr)
 				{
-					AstNode? leftNode = DeserializeNode(leftType.ToString() ?? string.Empty, leftData);
-					if (leftNode is Expression leftExpr)
-					{
-						binaryExpr.Left = leftExpr;
-						break;
-					}
+					binaryExpr.Left = leftExpr;
 				}
 			}
 
@@ -1327,14 +1343,9 @@ public partial class YamlDeserializer
 			// Deserialize right operand
 			if (dict.TryGetValue("right", out object? rightObj) && rightObj is Dictionary<object, object> rightDict)
 			{
-				foreach ((object rightType, object rightData) in rightDict)
+				if (DeserializeSingleNode(rightDict) is Expression rightExpr)
 				{
-					AstNode? rightNode = DeserializeNode(rightType.ToString() ?? string.Empty, rightData);
-					if (rightNode is Expression rightExpr)
-					{
-						binaryExpr.Right = rightExpr;
-						break;
-					}
+					binaryExpr.Right = rightExpr;
 				}
 			}
 
@@ -1361,14 +1372,9 @@ public partial class YamlDeserializer
 			// Deserialize operand
 			if (dict.TryGetValue("operand", out object? operandObj) && operandObj is Dictionary<object, object> operandDict)
 			{
-				foreach ((object operandType, object operandData) in operandDict)
+				if (DeserializeSingleNode(operandDict) is Expression operandExpr)
 				{
-					AstNode? operandNode = DeserializeNode(operandType.ToString() ?? string.Empty, operandData);
-					if (operandNode is Expression operandExpr)
-					{
-						unaryExpr.Operand = operandExpr;
-						break;
-					}
+					unaryExpr.Operand = operandExpr;
 				}
 			}
 
@@ -1447,15 +1453,7 @@ public partial class YamlDeserializer
 
 			if (dict.TryGetValue("initialValue", out object? initialObj) && initialObj is Dictionary<object, object> initialDict)
 			{
-				foreach ((object initialType, object initialData) in initialDict)
-				{
-					AstNode? initialNode = DeserializeNode(initialType.ToString() ?? string.Empty, initialData);
-					if (initialNode is Expression initialExpr)
-					{
-						varDecl.InitialValue = initialExpr;
-						break;
-					}
-				}
+				varDecl.InitialValue = DeserializeSingleNode(initialDict) as Expression;
 			}
 
 			if (ReadBool(dict, "isConstant") is bool isConstant)
@@ -1484,28 +1482,18 @@ public partial class YamlDeserializer
 			// Deserialize target
 			if (dict.TryGetValue("target", out object? targetObj) && targetObj is Dictionary<object, object> targetDict)
 			{
-				foreach ((object targetType, object targetData) in targetDict)
+				if (DeserializeSingleNode(targetDict) is Expression targetExpr)
 				{
-					AstNode? targetNode = DeserializeNode(targetType.ToString() ?? string.Empty, targetData);
-					if (targetNode is Expression targetExpr)
-					{
-						assignment.Target = targetExpr;
-						break;
-					}
+					assignment.Target = targetExpr;
 				}
 			}
 
 			// Deserialize value
 			if (dict.TryGetValue(ValueKey, out object? valueObj) && valueObj is Dictionary<object, object> valueDict)
 			{
-				foreach ((object valueType, object valueData) in valueDict)
+				if (DeserializeSingleNode(valueDict) is Expression valueExpr)
 				{
-					AstNode? valueNode = DeserializeNode(valueType.ToString() ?? string.Empty, valueData);
-					if (valueNode is Expression valueExpr)
-					{
-						assignment.Value = valueExpr;
-						break;
-					}
+					assignment.Value = valueExpr;
 				}
 			}
 

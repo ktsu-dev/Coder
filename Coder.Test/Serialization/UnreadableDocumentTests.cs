@@ -147,4 +147,102 @@ public class UnreadableDocumentTests
 
 		Assert.AreEqual("functionDeclaration: unknown node 'variabelReference'", ex.Message);
 	}
+
+	[TestMethod]
+	public void Deserialize_RootWithTwoNodes_IsRefused()
+	{
+		const string yaml = """
+			classDeclaration:
+			  name: A
+			enumDeclaration:
+			  name: B
+			""";
+
+		InvalidDataException ex = Assert.ThrowsExactly<InvalidDataException>(() => new YamlDeserializer().Deserialize(yaml));
+
+		Assert.AreEqual("expected one node, found 'classDeclaration', 'enumDeclaration'", ex.Message);
+	}
+
+	[TestMethod]
+	[DataRow("namespaceDeclaration")]
+	[DataRow("sourceFile")]
+	public void Deserialize_MemberEntryWithTwoNodes_IsRefusedWithItsPath(string container)
+	{
+		string yaml = $"""
+			{container}:
+			  name: N
+			  members:
+			  - classDeclaration:
+			      name: A
+			    enumDeclaration:
+			      name: B
+			""";
+
+		InvalidDataException ex = Assert.ThrowsExactly<InvalidDataException>(() => new YamlDeserializer().Deserialize(yaml));
+
+		Assert.AreEqual($"{container}: expected one node, found 'classDeclaration', 'enumDeclaration'", ex.Message);
+	}
+
+	[TestMethod]
+	public void Deserialize_ClassMemberEntryWithTwoNodes_IsRefusedLikeAnyOtherList()
+	{
+		const string yaml = """
+			classDeclaration:
+			  name: C
+			  members:
+			  - fieldDeclaration:
+			      name: a
+			      type: int
+			    functionDeclaration:
+			      name: f
+			""";
+
+		InvalidDataException ex = Assert.ThrowsExactly<InvalidDataException>(() => new YamlDeserializer().Deserialize(yaml));
+
+		Assert.AreEqual("classDeclaration: expected one node, found 'fieldDeclaration', 'functionDeclaration'", ex.Message);
+	}
+
+	[TestMethod]
+	public void Deserialize_CallArgumentWithTwoNodes_IsRefusedWithItsPath()
+	{
+		const string yaml = """
+			functionDeclaration:
+			  name: f
+			  body:
+			  - expressionStatement:
+			      expression:
+			        callExpression:
+			          callee: g
+			          arguments:
+			          - variableReference:
+			              name: a
+			            variableReference2:
+			              name: b
+			""";
+
+		InvalidDataException ex = Assert.ThrowsExactly<InvalidDataException>(() => new YamlDeserializer().Deserialize(yaml));
+
+		StringAssert.EndsWith(ex.Message, "callExpression: expected one node, found 'variableReference', 'variableReference2'");
+	}
+
+	[TestMethod]
+	public void Deserialize_ReturnExpressionWithTwoNodes_IsRefused()
+	{
+		const string yaml = """
+			functionDeclaration:
+			  name: f
+			  returnType: int
+			  body:
+			  - returnStatement:
+			      expression:
+			        variableReference:
+			          name: a
+			        literal<Int32>:
+			          value: 1
+			""";
+
+		InvalidDataException ex = Assert.ThrowsExactly<InvalidDataException>(() => new YamlDeserializer().Deserialize(yaml));
+
+		Assert.AreEqual("functionDeclaration/returnStatement: expected one node, found 'variableReference', 'literal<Int32>'", ex.Message);
+	}
 }
