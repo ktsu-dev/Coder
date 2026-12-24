@@ -1426,6 +1426,82 @@ public class RustGeneratedSourceCompilesTests
 	}
 
 	/// <summary>
+	/// Tests that a constructor leaving a struct-, enum-, base- or type-parameter-typed field unset
+	/// compiles and starts each one at its zero value (#493).
+	/// </summary>
+	/// <remarks>
+	/// <c>Default::default()</c> names the field's type, so it compiles only when that type
+	/// implements <c>Default</c>: a struct or an enumeration the document declares has to derive it,
+	/// and a type parameter has to be bounded by it.
+	/// </remarks>
+	[TestMethod]
+	public void ConstructorsLeavingDeclaredTypesUnset_CompileAndRun()
+	{
+		if (ToolchainHarness.FindOnPath("--version", "rustc") is null)
+		{
+			Assert.Inconclusive("No Rust compiler on the path, so nothing was compiled.");
+			return;
+		}
+
+		EnumDeclaration mode = new("Mode");
+		mode.Members.Add(new EnumMember("Off"));
+		mode.Members.Add(new EnumMember("On"));
+
+		ClassDeclaration inner = new("Inner") { Kind = TypeDeclarationKind.Struct };
+		inner.Members.Add(new FieldDeclaration("v", new TypeReference("int")));
+
+		ClassDeclaration shape = new("Shape") { Kind = TypeDeclarationKind.Struct };
+		shape.Members.Add(new FieldDeclaration("id", new TypeReference("int")));
+
+		ClassDeclaration outer = new("Outer") { Kind = TypeDeclarationKind.Struct, BaseType = new TypeReference("Shape") };
+		outer.Members.Add(new FieldDeclaration("inner", new TypeReference("Inner")));
+		outer.Members.Add(new FieldDeclaration("mode", new TypeReference("Mode")));
+		outer.Members.Add(new FieldDeclaration("n", new TypeReference("int")));
+		outer.Members.Add(new FunctionDeclaration("Outer") { Kind = FunctionKind.Constructor });
+
+		ClassDeclaration holder = new("Holder") { Kind = TypeDeclarationKind.Struct };
+		holder.TypeParameters.Add(TypeParameter.Parse("T"));
+		holder.Members.Add(new FieldDeclaration("value", new TypeReference("T")));
+		holder.Members.Add(new FieldDeclaration("count", new TypeReference("int")));
+		holder.Members.Add(new FunctionDeclaration("Holder") { Kind = FunctionKind.Constructor });
+
+		SourceFile file = new("unset");
+		file.Members.Add(mode);
+		file.Members.Add(inner);
+		file.Members.Add(shape);
+		file.Members.Add(outer);
+		file.Members.Add(holder);
+
+		string source = new RustGenerator().Generate(file);
+
+		const string Driver = """
+			fn main() {
+			    let outer = Outer::new();
+			    let holder: Holder<i32> = Holder::new();
+			    println!("{} {:?} {} {} {} {}", outer.inner.v, outer.mode, outer.n, outer.base.id, holder.value, holder.count);
+			}
+
+			""";
+
+		ToolchainHarness.InTemporaryDirectory(directory =>
+		{
+			File.WriteAllText(
+				Path.Combine(directory, "unset.rs"),
+				$"#![allow(dead_code)]{Environment.NewLine}{source}{Environment.NewLine}{Driver}");
+
+			(int exitCode, string output) = ToolchainHarness.Run(
+				"rustc",
+				"--edition 2021 -o unset unset.rs",
+				directory);
+			Assert.AreEqual(0, exitCode, $"rustc rejected the generated source:{Environment.NewLine}{source}{Environment.NewLine}{output}");
+
+			(int ran, string printed) = ToolchainHarness.Run(Path.Combine(directory, "unset"), string.Empty, directory);
+			Assert.AreEqual(0, ran, printed);
+			Assert.AreEqual("0 Off 0 0 0 0", printed.Trim());
+		});
+	}
+
+	/// <summary>
 	/// Tests that an inferred local initialised with a string literal is an owned <c>String</c>, so
 	/// appending to it and returning it as one compile and run.
 	/// </summary>

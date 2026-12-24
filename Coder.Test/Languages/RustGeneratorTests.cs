@@ -351,6 +351,59 @@ public class RustGeneratorTests
 	}
 
 	/// <summary>
+	/// Tests that a struct a constructor value-initialises a field of derives <c>Default</c>, and
+	/// that the struct being constructed and one nothing value-initialises do not (#493).
+	/// </summary>
+	[TestMethod]
+	public void Constructor_LeavingAStructFieldUnset_DerivesDefaultOnlyWhereAsked()
+	{
+		ClassDeclaration inner = new("Inner") { Kind = TypeDeclarationKind.Struct };
+		inner.Members.Add(new FieldDeclaration("v", new TypeReference("int")));
+
+		ClassDeclaration unrelated = new("Unrelated") { Kind = TypeDeclarationKind.Struct };
+		unrelated.Members.Add(new FieldDeclaration("w", new TypeReference("int")));
+
+		ClassDeclaration outer = new("Outer") { Kind = TypeDeclarationKind.Struct };
+		outer.Members.Add(new FieldDeclaration("inner", new TypeReference("Inner")));
+		outer.Members.Add(new FunctionDeclaration("Outer") { Kind = FunctionKind.Constructor });
+
+		SourceFile file = new("unset");
+		file.Members.Add(inner);
+		file.Members.Add(unrelated);
+		file.Members.Add(outer);
+
+		string code = Generator.Generate(file);
+
+		StringAssert.Contains(code, $"#[derive(Default)]{NewLine}pub struct Inner ", StringComparison.Ordinal, code);
+		Assert.IsFalse(code.Contains($"#[derive(Default)]{NewLine}pub struct Unrelated ", StringComparison.Ordinal), code);
+		Assert.IsFalse(code.Contains($"#[derive(Default)]{NewLine}pub struct Outer ", StringComparison.Ordinal), code);
+	}
+
+	/// <summary>
+	/// Tests that a constructor value-initialising a field of a type parameter bounds the parameter
+	/// by <c>Default</c> on itself, and that one setting every field does not (#493).
+	/// </summary>
+	[TestMethod]
+	public void Constructor_LeavingATypeParameterFieldUnset_BoundsItByDefault()
+	{
+		ClassDeclaration holder = new("Holder") { Kind = TypeDeclarationKind.Struct };
+		holder.TypeParameters.Add(TypeParameter.Parse("T"));
+		holder.Members.Add(new FieldDeclaration("value", new TypeReference("T")));
+		holder.Members.Add(new FunctionDeclaration("Holder") { Kind = FunctionKind.Constructor });
+
+		FunctionDeclaration from = new("Holder") { Kind = FunctionKind.Constructor };
+		from.Parameters.Add(new Parameter("value", "T"));
+		from.Initialisers.Add(new MemberInitialiser("value", new VariableReference("value")));
+		holder.Members.Add(from);
+
+		string code = Generator.Generate(holder);
+
+		StringAssert.Contains(code, "impl<T> Holder<T> {", StringComparison.Ordinal, code);
+		StringAssert.Contains(code, "-> Self where T: Default {", StringComparison.Ordinal, code);
+		StringAssert.Contains(code, "(value: T) -> Self {", StringComparison.Ordinal, code);
+	}
+
+	/// <summary>
 	/// Tests that a constructor of a struct with no fields builds its empty literal.
 	/// </summary>
 	[TestMethod]
@@ -577,7 +630,7 @@ public class RustGeneratorTests
 		string code = Generator.Generate(colour);
 
 		Assert.AreEqual(
-			$"#[repr(i32)]{NewLine}#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]{NewLine}pub enum Colour {{{NewLine}    Red = 1,{NewLine}    Green,{NewLine}}}{NewLine}",
+			$"#[repr(i32)]{NewLine}#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]{NewLine}pub enum Colour {{{NewLine}    #[default]{NewLine}    Red = 1,{NewLine}    Green,{NewLine}}}{NewLine}",
 			code);
 	}
 
