@@ -1338,6 +1338,12 @@ public class PythonGenerator : StandardLanguageGenerator
 			return;
 		}
 
+		if (WrappedArithmeticWidth(binary) is IntegerWidth arithmeticWidth)
+		{
+			WriteWrapped(arithmeticWidth, code, () => base.GenerateBinary(binary, code));
+			return;
+		}
+
 		if (binary.Operator is not (BinaryOperator.Divide or BinaryOperator.Modulo) || !IsIntegerArithmetic(binary))
 		{
 			base.GenerateBinary(binary, code);
@@ -1355,7 +1361,8 @@ public class PythonGenerator : StandardLanguageGenerator
 	/// <c>-7 %= 2</c> where the C family gives <c>2</c> and <c>-1</c>. When both sides are known to be
 	/// integers the assignment is written out as <c>x = x / y</c>, whose quotient or remainder
 	/// <see cref="GenerateBinary"/> truncates. <c>x &lt;&lt;= n</c> on a fixed-width integer is written
-	/// out the same way, so the result is wrapped to the width (#351). Every other compound assignment,
+	/// out the same way, so the result is wrapped to the width (#351), and so are <c>+=</c>, <c>-=</c>
+	/// and <c>*=</c> on an unsigned or 8- or 16-bit integer (#479). Every other compound assignment,
 	/// and one on operands the AST does not know to be integers, is left as it is.
 	/// </remarks>
 	protected override void GenerateAssignmentStatement(AssignmentStatement assignment, CodeBlocker code)
@@ -1368,6 +1375,9 @@ public class PythonGenerator : StandardLanguageGenerator
 			AssignmentOperator.DivideAssign => BinaryOperator.Divide,
 			AssignmentOperator.ModuloAssign => BinaryOperator.Modulo,
 			AssignmentOperator.LeftShiftAssign => BinaryOperator.LeftShift,
+			AssignmentOperator.AddAssign => BinaryOperator.Add,
+			AssignmentOperator.SubtractAssign => BinaryOperator.Subtract,
+			AssignmentOperator.MultiplyAssign => BinaryOperator.Multiply,
 			_ => null,
 		};
 
@@ -1381,9 +1391,12 @@ public class PythonGenerator : StandardLanguageGenerator
 			return;
 		}
 
-		bool writtenOut = binary is not null && (binary.Operator == BinaryOperator.LeftShift
-			? IntegerWidthOf(StaticType(binary.Left)) is not null
-			: IsIntegerArithmetic(binary));
+		bool writtenOut = binary is not null && binary.Operator switch
+		{
+			BinaryOperator.LeftShift => IntegerWidthOf(StaticType(binary.Left)) is not null,
+			BinaryOperator.Add or BinaryOperator.Subtract or BinaryOperator.Multiply => WrappedArithmeticWidth(binary) is not null,
+			_ => IsIntegerArithmetic(binary),
+		};
 		if (binary is null || !writtenOut)
 		{
 			base.GenerateAssignmentStatement(assignment, code);
@@ -1436,8 +1449,8 @@ public class PythonGenerator : StandardLanguageGenerator
 
 	/// <inheritdoc/>
 	/// <remarks>
-	/// Python's integers are unbounded, so <c>~</c> or <c>-</c> on a <c>uint</c> or <c>ulong</c> gives a
-	/// negative number where the C family gives a large positive one (#351, #373). The result is masked
+	/// Python's integers are unbounded, so <c>~</c> or <c>-</c> on an unsigned integer gives a
+	/// negative number where the C family gives a large positive one (#351, #373, #479). The result is masked
 	/// back to the operand's width. On a signed integer both already match two's complement and are
 	/// left as they are.
 	/// </remarks>
@@ -1448,7 +1461,7 @@ public class PythonGenerator : StandardLanguageGenerator
 
 		if (unary.Operator is UnaryOperator.BitwiseNot or UnaryOperator.Negate
 			&& IntegerWidthOf(StaticType(unary.Operand)) is IntegerWidth width
-			&& width is IntegerWidth.Unsigned32 or IntegerWidth.Unsigned64)
+			&& IsUnsigned(width))
 		{
 			WriteWrapped(width, code, () => base.GenerateUnary(unary, code));
 			return;
@@ -1462,6 +1475,18 @@ public class PythonGenerator : StandardLanguageGenerator
 	/// </summary>
 	private enum IntegerWidth
 	{
+		/// <summary><c>sbyte</c>.</summary>
+		Signed8,
+
+		/// <summary><c>byte</c>.</summary>
+		Unsigned8,
+
+		/// <summary><c>short</c>.</summary>
+		Signed16,
+
+		/// <summary><c>ushort</c>.</summary>
+		Unsigned16,
+
 		/// <summary><c>int</c>.</summary>
 		Signed32,
 
@@ -1479,12 +1504,48 @@ public class PythonGenerator : StandardLanguageGenerator
 		type is { IsArray: false, Indirection: TypeIndirection.None, TypeArguments.Count: 0 }
 			? type.Name switch
 			{
+				"sbyte" => IntegerWidth.Signed8,
+				"byte" => IntegerWidth.Unsigned8,
+				"short" => IntegerWidth.Signed16,
+				"ushort" => IntegerWidth.Unsigned16,
 				"int" => IntegerWidth.Signed32,
 				"uint" => IntegerWidth.Unsigned32,
 				"long" => IntegerWidth.Signed64,
 				"ulong" => IntegerWidth.Unsigned64,
 				_ => null,
 			}
+			: null;
+
+	private static bool IsUnsigned(IntegerWidth width) =>
+		width is IntegerWidth.Unsigned8 or IntegerWidth.Unsigned16 or IntegerWidth.Unsigned32 or IntegerWidth.Unsigned64;
+
+	private static int BitsOf(IntegerWidth width) => width switch
+	{
+		IntegerWidth.Signed8 or IntegerWidth.Unsigned8 => 8,
+		IntegerWidth.Signed16 or IntegerWidth.Unsigned16 => 16,
+		IntegerWidth.Signed32 or IntegerWidth.Unsigned32 => 32,
+		_ => 64,
+	};
+
+	/// <summary>
+	/// Reads the width an addition, subtraction or multiplication wraps at, when it wraps at all.
+	/// </summary>
+	/// <param name="binary">The expression to inspect.</param>
+	/// <returns>
+	/// The width of the expression's type when it is unsigned or narrower than 32 bits, and null for
+	/// any other operator or type.
+	/// </returns>
+	/// <remarks>
+	/// Unsigned arithmetic wraps in every C-family target, and an 8- or 16-bit result is narrowed back
+	/// to its type, so both are wrapped here (#479). Signed <c>int</c> and <c>long</c> overflow is
+	/// undefined behaviour in C and C++, so there is no single answer to reproduce and they are left
+	/// as Python computes them.
+	/// </remarks>
+	private IntegerWidth? WrappedArithmeticWidth(BinaryExpression binary) =>
+		binary.Operator is BinaryOperator.Add or BinaryOperator.Subtract or BinaryOperator.Multiply
+			&& IntegerWidthOf(StaticType(binary)) is IntegerWidth width
+			&& (IsUnsigned(width) || BitsOf(width) < 32)
+			? width
 			: null;
 
 	/// <summary>
@@ -1499,8 +1560,9 @@ public class PythonGenerator : StandardLanguageGenerator
 	/// </remarks>
 	private static void WriteWrapped(IntegerWidth width, CodeBlocker code, Action value)
 	{
-		string mask = width is IntegerWidth.Signed32 or IntegerWidth.Unsigned32 ? "0xFFFFFFFF" : "0xFFFFFFFFFFFFFFFF";
-		if (width is IntegerWidth.Unsigned32 or IntegerWidth.Unsigned64)
+		int bits = BitsOf(width);
+		string mask = "0x" + new string('F', bits / 4);
+		if (IsUnsigned(width))
 		{
 			code.Write("(");
 			value();
@@ -1508,7 +1570,7 @@ public class PythonGenerator : StandardLanguageGenerator
 			return;
 		}
 
-		string half = width == IntegerWidth.Signed32 ? "0x80000000" : "0x8000000000000000";
+		string half = "0x8" + new string('0', (bits / 4) - 1);
 		code.Write("(((");
 		value();
 		code.Write($" + {half}) & {mask}) - {half})");
