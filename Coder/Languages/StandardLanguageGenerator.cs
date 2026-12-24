@@ -568,6 +568,10 @@ public abstract class StandardLanguageGenerator : LanguageGeneratorBase
 				return new TypeReference("bool");
 			case UnaryExpression { Operator: UnaryOperator.LogicalNot }:
 				return new TypeReference("bool");
+			case UnaryExpression unary:
+				// -, + and ~ give a value of their operand's type, so -a is an int when a is one and
+				// -(1.5f) a float. Without this, a local initialised from one was of unknown type (#267).
+				return StaticType(unary.Operand);
 			case ConstructionExpression { Type: not null } construction:
 				return construction.Type;
 			case CallExpression { Receiver: null } call:
