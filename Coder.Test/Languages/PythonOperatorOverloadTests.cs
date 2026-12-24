@@ -86,6 +86,97 @@ public class PythonOperatorOverloadTests
 	}
 
 	/// <summary>
+	/// Tests that every overloadable binary operator is written as its special method.
+	/// </summary>
+	/// <param name="symbol">The operator's symbol.</param>
+	/// <param name="expected">The special method's name.</param>
+	[TestMethod]
+	[DataRow("+", "__add__")]
+	[DataRow("-", "__sub__")]
+	[DataRow("*", "__mul__")]
+	[DataRow("/", "__truediv__")]
+	[DataRow("%", "__mod__")]
+	[DataRow("==", "__eq__")]
+	[DataRow("!=", "__ne__")]
+	[DataRow("<", "__lt__")]
+	[DataRow("<=", "__le__")]
+	[DataRow(">", "__gt__")]
+	[DataRow(">=", "__ge__")]
+	[DataRow("&", "__and__")]
+	[DataRow("|", "__or__")]
+	[DataRow("^", "__xor__")]
+	[DataRow("<<", "__lshift__")]
+	[DataRow(">>", "__rshift__")]
+	public void BinaryOperator_IsWrittenAsItsSpecialMethod(string symbol, string expected)
+	{
+		string source = Generate(Operator(symbol, "Vec", Ref("rhs"), "rhs"));
+		Assert.Contains($"def {expected}(self, rhs: Vec) -> Vec:", source, StringComparison.Ordinal, source);
+	}
+
+	/// <summary>
+	/// Tests that every overloadable unary operator is written as its special method.
+	/// </summary>
+	/// <param name="symbol">The operator's symbol.</param>
+	/// <param name="expected">The special method's name.</param>
+	[TestMethod]
+	[DataRow("-", "__neg__")]
+	[DataRow("+", "__pos__")]
+	[DataRow("~", "__invert__")]
+	public void UnaryOperator_IsWrittenAsItsSpecialMethod(string symbol, string expected)
+	{
+		string source = Generate(Operator(symbol, "Vec", Ref("self")));
+		Assert.Contains($"def {expected}(self) -> Vec:", source, StringComparison.Ordinal, source);
+	}
+
+	/// <summary>
+	/// Tests that a conversion is written as the special method for the kind of value it gives.
+	/// </summary>
+	/// <param name="type">The type converted to.</param>
+	/// <param name="expected">The special method's name.</param>
+	[TestMethod]
+	[DataRow("long", "__int__")]
+	[DataRow("double", "__float__")]
+	[DataRow("bool", "__bool__")]
+	[DataRow("string", "__str__")]
+	public void Conversion_IsWrittenAsItsSpecialMethod(string type, string expected)
+	{
+		FunctionDeclaration conversion = new() { Kind = FunctionKind.ConversionOperator, ReturnType = new TypeReference(type) };
+		conversion.Body.Add(new ReturnStatement(Ref("self.x")));
+		string source = Generate(conversion);
+		Assert.Contains($"def {expected}(self) ->", source, StringComparison.Ordinal, source);
+	}
+
+	/// <summary>
+	/// Tests that an operator or a conversion Python has no special method for stays a note.
+	/// </summary>
+	[TestMethod]
+	public void InexpressibleOperators_StayNotes()
+	{
+		FunctionDeclaration toVec = new() { Kind = FunctionKind.ConversionOperator, ReturnType = new TypeReference("Point") };
+		toVec.Body.Add(new ReturnStatement(Ref("self")));
+		string source = Generate(
+			toVec,
+			Operator("&&", "bool", Ref("rhs"), "rhs"),
+			Operator("+", "Vec", Ref("a"), "a", "b"));
+		Assert.Contains("# conversion to Point has no Python spelling.", source, StringComparison.Ordinal, source);
+		Assert.Contains("# operator && has no Python spelling.", source, StringComparison.Ordinal, source);
+		Assert.Contains("# operator + has no Python spelling.", source, StringComparison.Ordinal, source);
+	}
+
+	private static string Generate(params FunctionDeclaration[] members)
+	{
+		ClassDeclaration vec = new("Vec");
+		foreach (FunctionDeclaration member in members)
+		{
+			vec.Members.Add(member);
+		}
+
+		SourceFile file = new("vec");
+		file.Members.Add(vec);
+		return new PythonGenerator().Generate(file);
+	}
+
+	/// <summary>
 	/// Tests that the generated class adds, subtracts, negates, multiplies, compares and converts when run.
 	/// </summary>
 	[TestMethod]
