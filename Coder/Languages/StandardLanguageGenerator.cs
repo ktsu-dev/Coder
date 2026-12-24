@@ -1356,6 +1356,17 @@ public abstract class StandardLanguageGenerator : LanguageGeneratorBase
 	protected virtual NamingStyle MemberNaming => NamingStyle.Camel;
 
 	/// <summary>
+	/// Gets the convention this target spells the accessors it invents for a property in.
+	/// </summary>
+	/// <param name="visibility">The visibility of the property the accessors are invented for.</param>
+	/// <returns>The convention; <see cref="MemberNaming"/> unless a target says otherwise.</returns>
+	/// <remarks>
+	/// A target whose names carry visibility spells an accessor by what the property asked for,
+	/// since nothing in the input refers to a name the generator has just made up.
+	/// </remarks>
+	protected virtual NamingStyle AccessorNaming(Visibility visibility) => MemberNaming;
+
+	/// <summary>
 	/// Reports whether a member of a type holds its name in the scope a getter separated from one
 	/// of the type's properties is declared in.
 	/// </summary>
@@ -1549,13 +1560,15 @@ public abstract class StandardLanguageGenerator : LanguageGeneratorBase
 			yield break;
 		}
 
+		NamingStyle accessorNaming = AccessorNaming(property.Visibility);
+
 		if (property.CanRead)
 		{
-			string getterName = property.GetterName(MemberNaming);
+			string getterName = property.GetterName(accessorNaming);
 			if (taken.Contains(MemberNameKey(getterName)))
 			{
 				// The fallback is invented too, so a member the user named get_x pushes it on again (#519).
-				getterName = Unclaimed(NameStyles.Spell($"get {property.Name ?? "value"}", MemberNaming), taken);
+				getterName = Unclaimed(NameStyles.Spell($"get {property.Name ?? "value"}", accessorNaming), taken);
 			}
 
 			FunctionDeclaration getter = new(getterName)
@@ -1579,7 +1592,7 @@ public abstract class StandardLanguageGenerator : LanguageGeneratorBase
 		{
 			// Checked like the getter: a property Level beside a method SetLevel(double) is ordinary C#,
 			// and Go, Rust and C would otherwise define the method twice (#519).
-			FunctionDeclaration setter = new(Unclaimed(property.SetterName(MemberNaming), taken))
+			FunctionDeclaration setter = new(Unclaimed(property.SetterName(accessorNaming), taken))
 			{
 				ReturnType = new TypeReference("void"),
 				Visibility = property.Visibility,
