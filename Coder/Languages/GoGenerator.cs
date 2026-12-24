@@ -235,6 +235,16 @@ public class GoGenerator : StandardLanguageGenerator
 
 	/// <inheritdoc/>
 	/// <remarks>
+	/// Only a public property's accessors are exported. The generator invented these names, so
+	/// spelling a private, protected or internal property's accessors unexported renames nothing
+	/// anything refers to, and leaves no name contradicting its declaration to note (#475). A property
+	/// that says nothing about its visibility keeps the exported spelling it always had.
+	/// </remarks>
+	protected override NamingStyle AccessorNaming(Visibility visibility) =>
+		visibility is Visibility.Private or Visibility.Protected or Visibility.Internal ? NamingStyle.Camel : MemberNaming;
+
+	/// <inheritdoc/>
+	/// <remarks>
 	/// The 25 keywords the Go specification reserves. The predeclared identifiers — <c>nil</c>,
 	/// <c>true</c>, <c>len</c>, <c>int</c> and the rest — are names in the universe block that any
 	/// declaration may shadow, so they are left alone, and a reference that means them keeps meaning

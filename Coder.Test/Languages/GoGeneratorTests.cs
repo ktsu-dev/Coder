@@ -1112,4 +1112,57 @@ public class GoGeneratorTests
 			$"type Circle struct {{{NewLine}\tX      int{NewLine}\tRadius float64{NewLine}}}{NewLine}",
 			Generator.Generate(circle));
 	}
+
+	/// <summary>
+	/// Tests that the getter and setter invented for a property that is not public are unexported,
+	/// since the generator chose those names itself and nothing refers to them yet, so there is no
+	/// reason to export them and then write a note about it (#475).
+	/// </summary>
+	/// <param name="visibility">The property's visibility.</param>
+	[TestMethod]
+	[DataRow(Visibility.Private)]
+	[DataRow(Visibility.Protected)]
+	[DataRow(Visibility.Internal)]
+	public void AccessorsInventedForANonPublicProperty_AreUnexported(Visibility visibility)
+	{
+		string generated = Generator.Generate(Counter("level", visibility));
+
+		StringAssert.Contains(generated, ") level() int {", StringComparison.Ordinal);
+		StringAssert.Contains(generated, ") setLevel(value int) {", StringComparison.Ordinal);
+		Assert.IsFalse(generated.Contains("Level()", StringComparison.Ordinal), generated);
+		Assert.IsFalse(generated.Contains("SetLevel(", StringComparison.Ordinal), generated);
+		Assert.IsFalse(generated.Contains("in Go that is the case of the first letter", StringComparison.Ordinal), generated);
+	}
+
+	/// <summary>
+	/// Tests that the getter and setter invented for a public property stay exported, so a caller
+	/// outside the package can still reach them (#475).
+	/// </summary>
+	[TestMethod]
+	public void AccessorsInventedForAPublicProperty_AreExported()
+	{
+		string generated = Generator.Generate(Counter("level", Visibility.Public));
+
+		StringAssert.Contains(generated, ") Level() int {", StringComparison.Ordinal);
+		StringAssert.Contains(generated, ") SetLevel(value int) {", StringComparison.Ordinal);
+		Assert.IsFalse(generated.Contains("in Go that is the case of the first letter", StringComparison.Ordinal), generated);
+	}
+
+	/// <summary>
+	/// A type holding a private field and a property, of the given visibility, that reads and writes it.
+	/// </summary>
+	/// <param name="name">The property's name.</param>
+	/// <param name="visibility">The property's visibility.</param>
+	/// <returns>The type.</returns>
+	private static ClassDeclaration Counter(string name, Visibility visibility)
+	{
+		ClassDeclaration counter = new("Counter");
+		counter.Members.Add(new FieldDeclaration("total", "int") { Visibility = Visibility.Private });
+
+		PropertyDeclaration property = new(name, "int") { Visibility = visibility };
+		property.GetterBody.Add(new ReturnStatement(new VariableReference("self.total")));
+		property.SetterBody.Add(new AssignmentStatement(new VariableReference("self.total"), new VariableReference("value")));
+		counter.Members.Add(property);
+		return counter;
+	}
 }
