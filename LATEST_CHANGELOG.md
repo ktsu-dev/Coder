@@ -1,6 +1,6 @@
-## v3.21.1 (patch)
+## v3.21.2 (patch)
 
-Changes since v3.21.0:
+Changes since v3.21.1:
 
-- [patch] Clone a String or struct field read out of self in Rust (Claude)
+- [patch] Type an entry point's locals in Rust (matt-edmondson)
 
