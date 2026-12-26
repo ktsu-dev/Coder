@@ -1261,6 +1261,19 @@ public abstract class LanguageGeneratorBase : ILanguageGenerator
 	protected virtual bool IsReceiverWord(string word) => false;
 
 	/// <summary>
+	/// Tells whether a name is a parameter or local of the function whose body is being written.
+	/// </summary>
+	/// <param name="name">The first dotted segment of a reference.</param>
+	/// <returns>True when the body being written declares a parameter or local of that name.</returns>
+	/// <remarks>
+	/// A receiver word is ordinary in the AST: a parameter may be called <c>self</c>, or <c>this</c>,
+	/// and its declaration is escaped like any other name. A reference to it must then be escaped too,
+	/// rather than left as the receiver it would otherwise be read as (#403). False by default, for a
+	/// generator that keeps no record of what a body declares.
+	/// </remarks>
+	protected virtual bool IsLocalName(string name) => false;
+
+	/// <summary>
 	/// Gets whether a member's name, where it follows a <c>.</c>, is escaped like any other name.
 	/// </summary>
 	/// <remarks>
@@ -1313,7 +1326,7 @@ public abstract class LanguageGeneratorBase : ILanguageGenerator
 				continue;
 			}
 
-			if (ReservedWords.Contains(segments[i]) && !(i == 0 && IsReceiverWord(segments[i])))
+			if (ReservedWords.Contains(segments[i]) && !(i == 0 && IsReceiverWord(segments[i]) && !IsLocalName(segments[i])))
 			{
 				segments[i] = EscapeIdentifier(segments[i]);
 			}
