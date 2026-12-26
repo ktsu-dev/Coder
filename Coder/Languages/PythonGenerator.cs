@@ -945,9 +945,12 @@ public class PythonGenerator : StandardLanguageGenerator
 			return;
 		}
 
-		if (method.Kind is FunctionKind.Operator or FunctionKind.ConversionOperator)
+		if (method.Kind is FunctionKind.Operator or FunctionKind.ConversionOperator && SpecialMethodName(method) is null)
 		{
-			WriteInexpressible(code, $"operator {method.Name} has no Python spelling.");
+			string described = method.Kind == FunctionKind.ConversionOperator
+				? $"conversion to {method.ReturnType}"
+				: $"operator {method.Name}";
+			WriteInexpressible(code, $"{described} has no Python spelling.");
 			return;
 		}
 
@@ -1010,14 +1013,17 @@ public class PythonGenerator : StandardLanguageGenerator
 	/// </remarks>
 	private void WriteMethodSignature(FunctionDeclaration method, CodeBlocker code)
 	{
-		if (method.IsStatic)
+		// A static or friend operator declares its left operand as a parameter, and a special method
+		// receives the left operand as its first parameter, so that parameter is the receiver.
+		bool receiverDeclared = IsReceiverDeclared(method);
+		if (method.IsStatic && !receiverDeclared)
 		{
 			code.WriteLine("@staticmethod");
 		}
 
-		code.Write($"def {SpellMethodName(method)}(");
+		code.Write($"def {SpecialMethodName(method) ?? SpellMethodName(method)}(");
 
-		bool needsSeparator = !method.IsStatic;
+		bool needsSeparator = !method.IsStatic && !receiverDeclared;
 		if (needsSeparator)
 		{
 			code.Write("self");
@@ -1036,7 +1042,7 @@ public class PythonGenerator : StandardLanguageGenerator
 
 		code.Write(")");
 
-		if (method.ReturnType is not null && method.Kind == FunctionKind.Method)
+		if (method.ReturnType is not null && method.Kind is FunctionKind.Method or FunctionKind.Operator or FunctionKind.ConversionOperator)
 		{
 			code.Write($" -> {PythonTypeFromGenericType(method.ReturnType)}");
 		}
@@ -1085,6 +1091,79 @@ public class PythonGenerator : StandardLanguageGenerator
 	/// A constructor and a destructor have fixed names in Python rather than the type's, so whatever
 	/// the declaration is called is ignored for those two.
 	/// </remarks>
+	private static bool IsReceiverDeclared(FunctionDeclaration method) =>
+		method.Kind is FunctionKind.Operator or FunctionKind.ConversionOperator && (method.IsStatic || method.IsFriend);
+
+	/// <summary>
+	/// Names the special method Python calls for an operator or a conversion.
+	/// </summary>
+	/// <param name="method">The declaration.</param>
+	/// <returns>The dunder name, or null for anything else and for an operator Python cannot overload.</returns>
+	/// <remarks>
+	/// Python spells an overloaded operator as a method with a reserved name, so <c>v + w</c> calls
+	/// <c>v.__add__(w)</c> (#303). Unary <c>-</c> and binary <c>-</c> share a symbol and are told apart
+	/// by how many operands the declaration takes besides its receiver. <c>/</c> is
+	/// <c>__truediv__</c>, because a call site on anything but two integers writes <c>/</c>. A
+	/// conversion is named for the kind of value it gives: Python calls <c>__int__</c>,
+	/// <c>__float__</c>, <c>__bool__</c> and <c>__str__</c> from <c>int()</c>, <c>float()</c>,
+	/// <c>bool()</c> and <c>str()</c>. <c>=</c>, <c>&amp;&amp;</c>, <c>||</c> and a conversion to any
+	/// other type have no special method, and stay a note.
+	/// </remarks>
+	private static string? SpecialMethodName(FunctionDeclaration method)
+	{
+		if (method.Kind == FunctionKind.ConversionOperator)
+		{
+			return method.ReturnType is { IsArray: false, Indirection: TypeIndirection.None, TypeArguments.Count: 0 } target
+				? PythonTypeName(target) switch
+				{
+					"int" => "__int__",
+					"float" => "__float__",
+					"bool" => "__bool__",
+					"str" => "__str__",
+					_ => null,
+				}
+				: null;
+		}
+
+		if (method.Kind != FunctionKind.Operator)
+		{
+			return null;
+		}
+
+		int operands = method.Parameters.Count - (IsReceiverDeclared(method) ? 1 : 0);
+		return operands switch
+		{
+			0 => method.Name switch
+			{
+				"-" => "__neg__",
+				"+" => "__pos__",
+				"~" => "__invert__",
+				_ => null,
+			},
+			1 => method.Name switch
+			{
+				"+" => "__add__",
+				"-" => "__sub__",
+				"*" => "__mul__",
+				"/" => "__truediv__",
+				"%" => "__mod__",
+				"==" => "__eq__",
+				"!=" => "__ne__",
+				"<" => "__lt__",
+				"<=" => "__le__",
+				">" => "__gt__",
+				">=" => "__ge__",
+				"&" => "__and__",
+				"|" => "__or__",
+				"^" => "__xor__",
+				"<<" => "__lshift__",
+				">>" => "__rshift__",
+				_ => null,
+			},
+			_ => null,
+		};
+	}
+
 	private string SpellMethodName(FunctionDeclaration method) => method.Kind switch
 	{
 		FunctionKind.Constructor => "__init__",
