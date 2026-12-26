@@ -175,6 +175,17 @@ public class RustGenerator : StandardLanguageGenerator
 	private HashSet<string> writtenStatics = new(StringComparer.Ordinal);
 
 	/// <summary>
+	/// The root <see cref="clonedTypes"/> was worked out for.
+	/// </summary>
+	private AstNode? clonedTypesRoot;
+
+	/// <summary>
+	/// The structs a by-value read of a field of <c>self</c> clones somewhere in the document, which
+	/// derive <c>Clone</c> for it.
+	/// </summary>
+	private HashSet<string> clonedTypes = new(StringComparer.Ordinal);
+
+	/// <summary>
 	/// Whether the code being written is already inside an <c>unsafe</c> block.
 	/// </summary>
 	private bool insideUnsafe;
@@ -722,6 +733,11 @@ public class RustGenerator : StandardLanguageGenerator
 		else if (underivable is not null)
 		{
 			WriteInexpressible(code, underivable);
+		}
+		else if (DerivesClone(classDecl))
+		{
+			// A field of this type is read out of self by value somewhere, which clones it (#495).
+			code.WriteLine("#[derive(Clone)]");
 		}
 
 		if (DerivesDefault(classDecl))
@@ -1679,6 +1695,10 @@ public class RustGenerator : StandardLanguageGenerator
 		// is borrowed as well, and is made into a `String` the same way (#497).
 		bool owned = (value is LiteralExpression<string> || IsBorrowedStringStorage(value)) && IsOwnedString(target);
 
+		// A method borrows its receiver, so a by-value read of a field of self that is not Copy would
+		// move out of the borrow, which rustc refuses (E0507). The value is cloned instead (#495).
+		bool cloned = !owned && IsMovedOutOfSelf(value, target);
+
 		if (owned)
 		{
 			code.Write("String::from(");
@@ -1690,6 +1710,200 @@ public class RustGenerator : StandardLanguageGenerator
 		{
 			code.Write(")");
 		}
+
+		if (cloned)
+		{
+			code.Write(".clone()");
+		}
+	}
+
+	/// <summary>
+	/// Reports whether a value is a read of a field of <c>self</c> that would move out of it.
+	/// </summary>
+	/// <param name="value">The value being written.</param>
+	/// <param name="target">The type receiving it, or null where none is declared.</param>
+	/// <returns>
+	/// True for a dotted reference through <c>self</c> whose declared type is a <c>String</c>, a struct
+	/// the document declares, or a <c>Vec</c> or container of clonable values, received by value.
+	/// </returns>
+	/// <remarks>
+	/// Numbers, <c>bool</c> and the generated enumerations are <c>Copy</c> and are read as they are.
+	/// A type parameter, a trait object, or a type the document does not declare is left alone, since
+	/// whether it can be cloned is not known.
+	/// </remarks>
+	private bool IsMovedOutOfSelf(AstNode value, TypeReference? target) =>
+		value is VariableReference reference
+		&& reference.Name.StartsWith(SelfFieldPrefix, StringComparison.Ordinal)
+		&& target is not { Indirection: not TypeIndirection.None }
+		&& StaticType(reference) is TypeReference type
+		&& IsClonedToMove(type);
+
+	/// <summary>
+	/// Reports whether a value of a type is moved rather than copied, and can be cloned instead.
+	/// </summary>
+	/// <param name="type">The type.</param>
+	/// <returns>True for a <c>String</c>, a declared struct, and a <c>Vec</c> or container of clonable values.</returns>
+	private bool IsClonedToMove(TypeReference type)
+	{
+		if (type.Indirection != TypeIndirection.None)
+		{
+			return false;
+		}
+
+		if (type.IsArray)
+		{
+			TypeReference element = type.Clone();
+			element.IsArray = false;
+			return IsClonable(element);
+		}
+
+		if (string.Equals(type.Name, "list", StringComparison.OrdinalIgnoreCase)
+			|| string.Equals(type.Name, "dict", StringComparison.OrdinalIgnoreCase))
+		{
+			return type.TypeArguments.Count > 0 && type.TypeArguments.All(IsClonable);
+		}
+
+		return IsOwnedString(type) || ClonableStruct(type) is not null;
+	}
+
+	/// <summary>
+	/// Reports whether a type implements <c>Clone</c>, or is a struct that can derive it.
+	/// </summary>
+	/// <param name="type">The type.</param>
+	/// <returns>True for a copied primitive, a generated enumeration, or a type <see cref="IsClonedToMove"/> accepts.</returns>
+	private bool IsClonable(TypeReference type) =>
+		IsClonedToMove(type)
+		|| (type is { Indirection: TypeIndirection.None, IsArray: false, TypeArguments.Count: 0 }
+			&& ((TypeMappings.TryGetValue(type.Name, out string? mapped) && mapped != TypeMappings[UnknownTypeName])
+				|| (GenerationRoot is not null && SelfAndDescendants(GenerationRoot).OfType<EnumDeclaration>().Any(enumeration => enumeration.Name == type.Name))));
+
+	/// <summary>
+	/// Finds the declaration of a struct a value of a type is, when the document declares one.
+	/// </summary>
+	/// <param name="type">The type.</param>
+	/// <returns>The struct, or null for anything else, an interface included.</returns>
+	private ClassDeclaration? ClonableStruct(TypeReference type) =>
+		type is { Indirection: TypeIndirection.None, IsArray: false }
+			? DeclaredTypes(GenerationRoot).FirstOrDefault(declared => declared.Name == type.Name && declared.Kind != TypeDeclarationKind.Interface)
+			: null;
+
+	/// <summary>
+	/// Reads the structs a by-value read of a field of <c>self</c> clones, once per document.
+	/// </summary>
+	/// <returns>Their names, and the names of the structs held by the arrays and containers cloned.</returns>
+	/// <remarks>
+	/// Every dotted reference through <c>self</c> in a type's functions counts, whether or not it is in
+	/// a position that clones it, so a struct may derive <c>Clone</c> it never uses. That costs nothing,
+	/// where a missing derive stops the clone compiling.
+	/// </remarks>
+	private HashSet<string> ClonedTypes()
+	{
+		if (ReferenceEquals(clonedTypesRoot, GenerationRoot))
+		{
+			return clonedTypes;
+		}
+
+		clonedTypesRoot = GenerationRoot;
+		clonedTypes = new(StringComparer.Ordinal);
+
+		foreach (ClassDeclaration type in DeclaredTypes(GenerationRoot).Where(type => type.Kind != TypeDeclarationKind.Interface))
+		{
+			IEnumerable<VariableReference> reads = type.Members
+				.OfType<AstNode>()
+				.Where(member => member is not ClassDeclaration)
+				.SelectMany(SelfAndDescendants)
+				.OfType<VariableReference>()
+				.Where(reference => reference.Name.StartsWith(SelfFieldPrefix, StringComparison.Ordinal));
+
+			foreach (VariableReference read in reads)
+			{
+				if (SelfFieldType(type, read.Name) is TypeReference fieldType)
+				{
+					CollectClonedStructs(fieldType);
+				}
+			}
+		}
+
+		return clonedTypes;
+	}
+
+	/// <summary>
+	/// Follows a dotted reference through <c>self</c> to the type of the field it names.
+	/// </summary>
+	/// <param name="type">The type <c>self</c> is.</param>
+	/// <param name="name">The reference, such as <c>self.home.x</c>.</param>
+	/// <returns>The field's type, or null where any step is not a declared field.</returns>
+	private TypeReference? SelfFieldType(ClassDeclaration type, string name)
+	{
+		string[] segments = name.Split('.');
+		ClassDeclaration? current = type;
+		TypeReference? found = null;
+
+		foreach (string segment in segments.Skip(1))
+		{
+			found = InstanceFieldType(current, segment);
+			if (found is null)
+			{
+				return null;
+			}
+
+			current = ClonableStruct(found);
+		}
+
+		return found;
+	}
+
+	/// <summary>
+	/// Records the structs cloning a value of a type needs to derive <c>Clone</c>.
+	/// </summary>
+	/// <param name="type">The type of the value cloned.</param>
+	private void CollectClonedStructs(TypeReference type)
+	{
+		foreach (TypeReference argument in type.TypeArguments)
+		{
+			CollectClonedStructs(argument);
+		}
+
+		if (type.Indirection == TypeIndirection.None && DeclaredTypes(GenerationRoot).Any(declared => declared.Name == type.Name && declared.Kind != TypeDeclarationKind.Interface))
+		{
+			clonedTypes.Add(type.Name);
+		}
+	}
+
+	/// <summary>
+	/// Decides whether a struct derives <c>Clone</c>, because a field of its type is read out of
+	/// <c>self</c> by value.
+	/// </summary>
+	/// <param name="classDecl">The struct being written.</param>
+	/// <returns>True when a struct cloned somewhere in the document is, or holds, this one.</returns>
+	/// <remarks>
+	/// A derived <c>Clone</c> compiles only when every field implements it, so each struct the cloned
+	/// one holds derives it too. Where the walk reaches something that cannot derive (an interface,
+	/// or a type the document does not declare), nothing derives on its account.
+	/// </remarks>
+	private bool DerivesClone(ClassDeclaration classDecl)
+	{
+		if (classDecl.Name is not string name)
+		{
+			return false;
+		}
+
+		Dictionary<string, AstNode> declared = DerivationLookup(classDecl);
+
+		foreach (string cloned in ClonedTypes())
+		{
+			if (declared.TryGetValue(cloned, out AstNode? node)
+				&& node is ClassDeclaration { Kind: not TypeDeclarationKind.Interface } clonedType)
+			{
+				HashSet<string> reached = new(StringComparer.Ordinal);
+				if (UnderivableReason(clonedType, declared, reached) is null && reached.Contains(name))
+				{
+					return true;
+				}
+			}
+		}
+
+		return false;
 	}
 
 	/// <inheritdoc/>
