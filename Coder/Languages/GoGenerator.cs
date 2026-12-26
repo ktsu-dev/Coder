@@ -257,7 +257,18 @@ public class GoGenerator : StandardLanguageGenerator
 		"break", "case", "chan", "const", "continue", "default", "defer", "else", "fallthrough", "for", "func",
 		"go", "goto", "if", "import", "interface", "map", "package", "range", "return", "select", "struct",
 		"switch", "type", "var",
+
+		// Not a keyword, but the name every method's receiver is given, so a parameter or local
+		// spelled the same would redeclare it (#403).
+		ReceiverName,
 	};
+
+	/// <inheritdoc/>
+	/// <remarks>
+	/// <c>self</c> leading a reference is the receiver, unless the body declares a parameter or local
+	/// of that name.
+	/// </remarks>
+	protected override bool IsReceiverWord(string word) => word is ReceiverName;
 
 	/// <inheritdoc/>
 	/// <remarks>

@@ -135,8 +135,30 @@ public abstract class StandardLanguageGenerator : LanguageGeneratorBase
 			}
 		}
 
-		staticTypeScopes.Push(new StaticTypeScope(types, function.ReturnType, EnclosingClass(function)));
+		HashSet<string> localNames = DeclaredLocalNames(function);
+		localNames.UnionWith(function.Parameters.Select(parameter => parameter.Name).OfType<string>());
+
+		staticTypeScopes.Push(new StaticTypeScope(types, function.ReturnType, EnclosingClass(function), localNames));
 	}
+
+	/// <inheritdoc/>
+	/// <remarks>
+	/// The innermost open scope is the body being written. Outside every function body nothing is a
+	/// local, so a receiver word there keeps its meaning.
+	/// </remarks>
+	protected override bool IsLocalName(string name) =>
+		staticTypeScopes.Count > 0 && staticTypeScopes.Peek().LocalNames.Contains(name);
+
+	/// <summary>
+	/// Gathers the names of the variables a body declares.
+	/// </summary>
+	/// <param name="body">The function, accessor or entry point whose body is about to be written.</param>
+	/// <returns>The declared names; the caller adds any parameters.</returns>
+	private static HashSet<string> DeclaredLocalNames(AstNode body) =>
+		[.. SelfAndDescendants(body)
+			.OfType<VariableDeclaration>()
+			.Select(variable => variable.Name)
+			.Where(name => !string.IsNullOrEmpty(name))];
 
 	/// <summary>
 	/// Starts a scope for a property accessor's body and ends it when the returned guard is disposed.
@@ -160,7 +182,13 @@ public abstract class StandardLanguageGenerator : LanguageGeneratorBase
 			types[valueName] = type;
 		}
 
-		staticTypeScopes.Push(new StaticTypeScope(types, isSetter ? null : property.Type, EnclosingClass(property)));
+		HashSet<string> localNames = DeclaredLocalNames(property);
+		if (isSetter)
+		{
+			localNames.Add(valueName);
+		}
+
+		staticTypeScopes.Push(new StaticTypeScope(types, isSetter ? null : property.Type, EnclosingClass(property), localNames));
 		return new StaticTypeScopeGuard(this);
 	}
 
@@ -177,7 +205,7 @@ public abstract class StandardLanguageGenerator : LanguageGeneratorBase
 	{
 		Ensure.NotNull(entryPoint);
 		TypeReference? returnType = entryPoint.ReturnsExitCode ? new TypeReference("int") : null;
-		staticTypeScopes.Push(new StaticTypeScope(new Dictionary<string, TypeReference>(StringComparer.Ordinal), returnType, null));
+		staticTypeScopes.Push(new StaticTypeScope(new Dictionary<string, TypeReference>(StringComparer.Ordinal), returnType, null, DeclaredLocalNames(entryPoint)));
 		return new StaticTypeScopeGuard(this);
 	}
 
@@ -1060,7 +1088,7 @@ public abstract class StandardLanguageGenerator : LanguageGeneratorBase
 	/// <returns>True for <c>float</c> and <c>double</c>.</returns>
 	protected static bool IsFloatingType(TypeReference? type) => FloatingTypeName(type) is not null;
 
-	private sealed record StaticTypeScope(Dictionary<string, TypeReference> Types, TypeReference? ReturnType, ClassDeclaration? EnclosingClass);
+	private sealed record StaticTypeScope(Dictionary<string, TypeReference> Types, TypeReference? ReturnType, ClassDeclaration? EnclosingClass, HashSet<string> LocalNames);
 
 	private sealed class StaticTypeScopeGuard(StandardLanguageGenerator generator) : IDisposable
 	{
