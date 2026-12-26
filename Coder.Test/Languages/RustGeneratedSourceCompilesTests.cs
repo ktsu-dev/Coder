@@ -252,6 +252,61 @@ public class RustGeneratedSourceCompilesTests
 	}
 
 	/// <summary>
+	/// Tests that an entry point's locals are typed, so a join of two <c>String</c> locals is a
+	/// <c>format!</c> and an <c>i32</c> local added to an <c>i64</c> one is widened, in a plain
+	/// <c>main</c> and in the <c>run</c> an exit code is answered from (#338).
+	/// </summary>
+	/// <param name="returnsExitCode">Whether the entry point answers an exit code.</param>
+	[TestMethod]
+	[DataRow(false)]
+	[DataRow(true)]
+	public void EntryPointLocals_AreTypedAndCompile(bool returnsExitCode)
+	{
+		EntryPoint entryPoint = new() { ReturnsExitCode = returnsExitCode };
+		entryPoint.Body.Add(new VariableDeclaration("name", "string", Literal.Text("World")));
+		entryPoint.Body.Add(new VariableDeclaration("bang", "string", Literal.Text("!")));
+		entryPoint.Body.Add(new VariableDeclaration("greeting", "string", new BinaryExpression(new VariableReference("name"), BinaryOperator.Add, new VariableReference("bang"))));
+		entryPoint.Body.Add(new VariableDeclaration("small", "int", Literal.Number(2)));
+		entryPoint.Body.Add(new VariableDeclaration("big", "long", new LiteralExpression<long>(5000000000L)));
+		entryPoint.Body.Add(new VariableDeclaration("sum", "long", new BinaryExpression(new VariableReference("big"), BinaryOperator.Add, new VariableReference("small"))));
+		if (returnsExitCode)
+		{
+			entryPoint.Body.Add(new ReturnStatement(new ConditionalExpression(
+				new BinaryExpression(
+					new BinaryExpression(new VariableReference("greeting"), BinaryOperator.Equal, Literal.Text("World!")),
+					BinaryOperator.LogicalAnd,
+					new BinaryExpression(new VariableReference("sum"), BinaryOperator.Equal, new LiteralExpression<long>(5000000002L))),
+				Literal.Number(0),
+				Literal.Number(1))));
+		}
+
+		SourceFile file = new("program");
+		file.Members.Add(entryPoint);
+		string source = new RustGenerator().Generate(file);
+
+		Assert.Contains("format!(\"{}{}\", name, bang)", source, StringComparison.Ordinal, source);
+		Assert.Contains("(big + (small as i64))", source, StringComparison.Ordinal, source);
+
+		if (ToolchainHarness.FindOnPath("--version", "rustc") is null)
+		{
+			Assert.Inconclusive("No Rust compiler on the path, so nothing was compiled.");
+			return;
+		}
+
+		ToolchainHarness.InTemporaryDirectory(directory =>
+		{
+			string allowed = "#![allow(dead_code, unused_variables, unused_mut, unused_parens)]";
+			File.WriteAllText(Path.Combine(directory, "program.rs"), $"{allowed}{Environment.NewLine}{source}");
+
+			(int exitCode, string output) = ToolchainHarness.Run("rustc", "--edition 2021 -o program program.rs", directory);
+			Assert.AreEqual(0, exitCode, $"rustc rejected the generated source:{Environment.NewLine}{source}{Environment.NewLine}{output}");
+
+			(exitCode, output) = ToolchainHarness.Run(Path.Combine(directory, "program"), string.Empty, directory);
+			Assert.AreEqual(0, exitCode, $"the program did not compute World! and 5000000002:{Environment.NewLine}{output}");
+		});
+	}
+
+	/// <summary>
 	/// Tests that a local marked inferred but with no initialiser is annotated with the type it was
 	/// given, which is all there is to infer from, and compiles and runs; and that
 	/// <c>Box&lt;dyn Any&gt;</c> is left for a local with neither a type nor an initialiser (#407).

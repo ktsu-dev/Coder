@@ -3373,6 +3373,15 @@ public class RustGenerator : StandardLanguageGenerator
 		string arguments = entryPoint.AcceptsArguments ? "args: Vec<String>" : string.Empty;
 		string collect = entryPoint.AcceptsArguments ? "std::env::args().skip(1).collect()" : string.Empty;
 
+		// Opened over both shapes, so the body's locals are typed whether it lands in main or in run.
+		// Without it a join of two String locals was a bare + (E0308) and an i32 added to an i64 was
+		// not widened (E0277) inside main, though both were inside any function (#338).
+		using IDisposable types = OpenStaticTypeScope(entryPoint);
+		if (entryPoint.AcceptsArguments)
+		{
+			RegisterStaticType(new VariableDeclaration("args", "string[]"));
+		}
+
 		if (entryPoint.ReturnsExitCode)
 		{
 			// A user's own run would be declared twice, so the helper takes another name then (#299).
