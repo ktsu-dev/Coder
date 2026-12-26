@@ -1326,6 +1326,16 @@ public class PythonGenerator : StandardLanguageGenerator
 		Ensure.NotNull(binary);
 		Ensure.NotNull(code);
 
+		if (TryWriteConvertedJoin(binary, code, (operand, _) =>
+		{
+			code.Write("str(");
+			GenerateInternal(operand, code);
+			code.Write(")");
+		}))
+		{
+			return;
+		}
+
 		if (binary.Operator == BinaryOperator.Divide && NeedsDivisionGuard(binary.Left, binary.Right))
 		{
 			WriteFloatingDivision(binary.Left, binary.Right, code);

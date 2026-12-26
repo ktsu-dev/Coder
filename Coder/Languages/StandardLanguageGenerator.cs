@@ -590,7 +590,16 @@ public abstract class StandardLanguageGenerator : LanguageGeneratorBase
 				// value it shifts (#362).
 				return StaticType(shift.Left);
 			case BinaryExpression binary:
-				return Promoted(StaticType(binary.Left), StaticType(binary.Right));
+			{
+				TypeReference? left = StaticType(binary.Left);
+				TypeReference? right = StaticType(binary.Right);
+
+				// A join is a string whichever side the string is on: "count: " + n and n + "!" both
+				// are, so the number on one side does not make the whole a number (#350).
+				return binary.Operator == BinaryOperator.Add && (IsStringType(left) || IsStringType(right))
+					? new TypeReference(StringTypeName)
+					: Promoted(left, right);
+			}
 			case VariableReference reference:
 				foreach (StaticTypeScope scope in staticTypeScopes)
 				{
@@ -1059,6 +1068,194 @@ public abstract class StandardLanguageGenerator : LanguageGeneratorBase
 	/// <param name="type">The type to inspect.</param>
 	/// <returns>True for <c>float</c> and <c>double</c>.</returns>
 	protected static bool IsFloatingType(TypeReference? type) => FloatingTypeName(type) is not null;
+
+	/// <summary>
+	/// The AST's name for a string.
+	/// </summary>
+	private const string StringTypeName = "string";
+
+	/// <summary>
+	/// Reports whether an expression is known to be a string.
+	/// </summary>
+	/// <param name="expression">The expression to inspect.</param>
+	/// <returns>True when its static type is the AST's <c>string</c>.</returns>
+	protected bool IsStringTyped(Expression expression) => IsStringType(StaticType(expression));
+
+	/// <summary>
+	/// Reports whether a type is the AST's <c>string</c>.
+	/// </summary>
+	/// <param name="type">The type, or null where it is not known.</param>
+	/// <returns>True for a plain <c>string</c>.</returns>
+	private static bool IsStringType(TypeReference? type) =>
+		type is { IsArray: false, TypeArguments.Count: 0 }
+		&& string.Equals(type.Name, StringTypeName, StringComparison.OrdinalIgnoreCase);
+
+	/// <summary>
+	/// Gives the type of a join's operand that is not a string, which a target whose <c>+</c> does not
+	/// convert has to turn into one.
+	/// </summary>
+	/// <param name="binary">The join the operand belongs to.</param>
+	/// <param name="operand">One of its two operands.</param>
+	/// <returns>
+	/// The operand's type when the other operand is a string and this one is known to be something
+	/// else; otherwise null, which includes an operand whose type the AST does not establish.
+	/// </returns>
+	/// <remarks>
+	/// <c>"count: " + n</c> converts <c>n</c> in C#, Java and JavaScript. Python raises on it, Go does not
+	/// build it, and C++ adds the number to the literal's address (#350). Only an operand whose type is
+	/// known is converted, so a value that may already be a string is never converted twice.
+	/// </remarks>
+	protected TypeReference? JoinConversion(BinaryExpression binary, Expression operand)
+	{
+		Ensure.NotNull(binary);
+		Ensure.NotNull(operand);
+
+		if (binary.Operator != BinaryOperator.Add)
+		{
+			return null;
+		}
+
+		Expression other = ReferenceEquals(operand, binary.Left) ? binary.Right : binary.Left;
+		return IsStringTyped(other) && !IsStringTyped(operand) ? StaticType(operand) : null;
+	}
+
+	/// <summary>
+	/// Writes a join whose operand that is not a string has to be converted into one, when it is one.
+	/// </summary>
+	/// <param name="binary">The expression being generated.</param>
+	/// <param name="code">The writer to emit into.</param>
+	/// <param name="writeConverted">Writes an operand, of the type given, converted to a string.</param>
+	/// <returns>True when the expression was such a join and has been written; false when nothing was.</returns>
+	protected bool TryWriteConvertedJoin(BinaryExpression binary, CodeBlocker code, Action<Expression, TypeReference> writeConverted)
+	{
+		Ensure.NotNull(binary);
+		Ensure.NotNull(code);
+		Ensure.NotNull(writeConverted);
+
+		TypeReference? left = JoinConversion(binary, binary.Left);
+		TypeReference? right = JoinConversion(binary, binary.Right);
+		if (left is null && right is null)
+		{
+			return false;
+		}
+
+		code.Write("(");
+		WriteJoinOperand(binary.Left, left, code, writeConverted);
+		code.Write($" {GetOperatorSpelling(binary.Operator)} ");
+		WriteJoinOperand(binary.Right, right, code, writeConverted);
+		code.Write(")");
+		return true;
+	}
+
+	/// <summary>
+	/// Writes one operand of a join, converted when it has to be.
+	/// </summary>
+	/// <param name="operand">The operand.</param>
+	/// <param name="conversion">Its type when it has to be converted; otherwise null.</param>
+	/// <param name="code">The writer to emit into.</param>
+	/// <param name="writeConverted">Writes an operand converted to a string.</param>
+	private void WriteJoinOperand(Expression operand, TypeReference? conversion, CodeBlocker code, Action<Expression, TypeReference> writeConverted)
+	{
+		if (conversion is null)
+		{
+			GenerateInternal(operand, code);
+		}
+		else
+		{
+			writeConverted(operand, conversion);
+		}
+	}
+
+	/// <summary>
+	/// Reports whether generating a node will convert an operand of a join.
+	/// </summary>
+	/// <param name="root">The file or declaration about to be generated.</param>
+	/// <returns>True when some join in it has an operand <see cref="JoinConversion"/> converts.</returns>
+	/// <remarks>
+	/// A target that needs an import or a header for the conversion has to know before the body is
+	/// written, so this reads each function and entry point the way generating it does: in its own
+	/// scope, with its parameters and locals typed. A join outside any of them is read with no scope,
+	/// as a property's accessors and a field's initialiser are.
+	/// </remarks>
+	protected bool ContainsJoinConversion(AstNode root) => ContainsJoinConversion(root, _ => true);
+
+	/// <summary>
+	/// Reports whether generating a node will convert an operand of a join of a type that asks for it.
+	/// </summary>
+	/// <param name="root">The file or declaration about to be generated.</param>
+	/// <param name="counts">Whether converting an operand of the type given is what is being looked for.</param>
+	/// <returns>True when some join in it converts an operand <paramref name="counts"/> accepts.</returns>
+	protected bool ContainsJoinConversion(AstNode root, Func<TypeReference, bool> counts)
+	{
+		Ensure.NotNull(root);
+		Ensure.NotNull(counts);
+
+		foreach (AstNode node in SelfAndDescendants(root))
+		{
+			switch (node)
+			{
+				case FunctionDeclaration function:
+					using (OpenStaticTypeScope(function))
+					{
+						if (ConvertsAJoin(function, counts))
+						{
+							return true;
+						}
+					}
+
+					break;
+				case EntryPoint entryPoint:
+					using (OpenStaticTypeScope(entryPoint))
+					{
+						if (ConvertsAJoin(entryPoint, counts))
+						{
+							return true;
+						}
+					}
+
+					break;
+				case BinaryExpression binary when ConvertsAJoin(binary, counts):
+					return true;
+				default:
+					break;
+			}
+		}
+
+		return false;
+	}
+
+	/// <summary>
+	/// Reports whether a body, in the scope already opened for it, converts an operand of a join.
+	/// </summary>
+	/// <param name="body">The function or entry point.</param>
+	/// <param name="counts">Whether converting an operand of the type given is what is being looked for.</param>
+	/// <returns>True when some join in it converts an operand <paramref name="counts"/> accepts.</returns>
+	private bool ConvertsAJoin(AstNode body, Func<TypeReference, bool> counts)
+	{
+		List<AstNode> nodes = [.. SelfAndDescendants(body)];
+		List<VariableDeclaration> locals = [.. nodes.OfType<VariableDeclaration>()];
+
+		// Twice, because a local typed from another local is typed only once that one is.
+		for (int pass = 0; pass < 2; pass++)
+		{
+			foreach (VariableDeclaration local in locals)
+			{
+				RegisterStaticType(local);
+			}
+		}
+
+		return nodes.OfType<BinaryExpression>().Any(binary => ConvertsAJoin(binary, counts));
+	}
+
+	/// <summary>
+	/// Reports whether one expression is a join that converts an operand of a type that asks for it.
+	/// </summary>
+	/// <param name="binary">The expression, read in whatever scope is open.</param>
+	/// <param name="counts">Whether converting an operand of the type given is what is being looked for.</param>
+	/// <returns>True when either operand is converted and <paramref name="counts"/> accepts its type.</returns>
+	private bool ConvertsAJoin(BinaryExpression binary, Func<TypeReference, bool> counts) =>
+		(JoinConversion(binary, binary.Left) is TypeReference left && counts(left))
+		|| (JoinConversion(binary, binary.Right) is TypeReference right && counts(right));
 
 	private sealed record StaticTypeScope(Dictionary<string, TypeReference> Types, TypeReference? ReturnType, ClassDeclaration? EnclosingClass);
 

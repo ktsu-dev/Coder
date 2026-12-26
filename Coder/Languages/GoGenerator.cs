@@ -123,6 +123,11 @@ public class GoGenerator : StandardLanguageGenerator
 	private const string MathPackage = "\"math\"";
 
 	/// <summary>
+	/// The package that converts a join's operand that is not a string into one.
+	/// </summary>
+	private const string FormatPackage = "\"fmt\"";
+
+	/// <summary>
 	/// How Go spells a string.
 	/// </summary>
 	/// <remarks>
@@ -526,6 +531,12 @@ public class GoGenerator : StandardLanguageGenerator
 			&& !groups.Any(group => group.Contains(RuntimePackage)))
 		{
 			groups[0].Add(RuntimePackage);
+		}
+
+		// A join's number is printed with fmt.Sprint, and a rune is converted without it (#350).
+		if (ContainsJoinConversion(file, type => !IsRune(type)) && !groups.Any(group => group.Contains(FormatPackage)))
+		{
+			groups[0].Add(FormatPackage);
 		}
 
 		if ((SelfAndDescendants(file).Any(IsCall) || ContainsFloatingRemainder(file)) && !groups.Any(group => group.Contains(MathPackage)))
@@ -1898,6 +1909,16 @@ public class GoGenerator : StandardLanguageGenerator
 		Ensure.NotNull(binary);
 		Ensure.NotNull(code);
 
+		if (TryWriteConvertedJoin(binary, code, (operand, type) =>
+		{
+			code.Write(IsRune(type) ? "string(" : "fmt.Sprint(");
+			GenerateInternal(operand, code);
+			code.Write(")");
+		}))
+		{
+			return;
+		}
+
 		if (!IsBooleanBitwise(binary.Operator, binary.Left, binary.Right))
 		{
 			base.GenerateBinary(binary, code);
@@ -1917,6 +1938,18 @@ public class GoGenerator : StandardLanguageGenerator
 		GenerateInternal(binary.Right, code);
 		code.Write(")");
 	}
+
+	/// <summary>
+	/// Reports whether a type is the AST's <c>char</c>, which Go spells <c>rune</c>.
+	/// </summary>
+	/// <param name="type">The type to test.</param>
+	/// <returns>True for a plain <c>char</c>.</returns>
+	/// <remarks>
+	/// <c>fmt.Sprint</c> prints a rune as its number, so a join converts one with <c>string(…)</c>,
+	/// which gives the character.
+	/// </remarks>
+	private static bool IsRune(TypeReference type) =>
+		type is { IsArray: false } && string.Equals(type.Name, "char", StringComparison.OrdinalIgnoreCase);
 
 	/// <summary>
 	/// Spells a bitwise operator on two booleans as the Go operator that means the same.
