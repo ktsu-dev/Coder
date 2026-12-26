@@ -136,13 +136,7 @@ public abstract class StandardLanguageGenerator : LanguageGeneratorBase
 		}
 
 		HashSet<string> localNames = DeclaredLocalNames(function);
-		foreach (Parameter parameter in function.Parameters)
-		{
-			if (parameter.Name is string name)
-			{
-				localNames.Add(name);
-			}
-		}
+		localNames.UnionWith(function.Parameters.Select(parameter => parameter.Name).OfType<string>());
 
 		staticTypeScopes.Push(new StaticTypeScope(types, function.ReturnType, EnclosingClass(function), localNames));
 	}
