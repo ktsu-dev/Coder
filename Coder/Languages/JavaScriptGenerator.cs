@@ -1032,6 +1032,12 @@ public class JavaScriptGenerator : StandardLanguageGenerator
 			return;
 		}
 
+		if (WrappedArithmeticWidth(binary) is IntegerWidth arithmeticWidth)
+		{
+			WriteWrappedArithmetic(binary, arithmeticWidth, code);
+			return;
+		}
+
 		if (TryWriteBigIntEquality(binary, code))
 		{
 			return;
@@ -1055,7 +1061,8 @@ public class JavaScriptGenerator : StandardLanguageGenerator
 	/// assignment is written out as <c>x = Math.trunc(x / y)</c> through <see cref="GenerateBinary"/>.
 	/// <c>&amp;=</c>, <c>|=</c> and <c>^=</c> on booleans are written out the same way, so the target
 	/// is left holding a boolean rather than a number, and the bitwise and shift assignments on a
-	/// <c>long</c>, <c>ulong</c> or <c>uint</c> so they keep every bit. <c>%=</c> already matches the C
+	/// <c>long</c>, <c>ulong</c> or <c>uint</c> so they keep every bit. <c>+=</c>, <c>-=</c> and
+	/// <c>*=</c> on an unsigned or 8- or 16-bit integer are written out so they wrap (#479). <c>%=</c> already matches the C
 	/// family, and every other compound assignment is left as it is.
 	/// </remarks>
 	protected override void GenerateAssignmentStatement(AssignmentStatement assignment, CodeBlocker code)
@@ -1073,9 +1080,19 @@ public class JavaScriptGenerator : StandardLanguageGenerator
 		BinaryExpression? binary = spelledOut is BinaryOperator op
 			? new(assignment.Target, op, assignment.Value)
 			: null;
-		bool writtenOut = binary is not null && (binary.Operator == BinaryOperator.Divide
-			? IsIntegerArithmetic(binary)
-			: IsBooleanBitwise(binary.Operator, binary.Left, binary.Right) || IntegerWidthOf(binary) is not null);
+		binary ??= assignment.Operator switch
+		{
+			AssignmentOperator.AddAssign => new(assignment.Target, BinaryOperator.Add, assignment.Value),
+			AssignmentOperator.SubtractAssign => new(assignment.Target, BinaryOperator.Subtract, assignment.Value),
+			AssignmentOperator.MultiplyAssign => new(assignment.Target, BinaryOperator.Multiply, assignment.Value),
+			_ => null,
+		};
+		bool writtenOut = binary is not null && binary.Operator switch
+		{
+			BinaryOperator.Divide => IsIntegerArithmetic(binary),
+			BinaryOperator.Add or BinaryOperator.Subtract or BinaryOperator.Multiply => WrappedArithmeticWidth(binary) is not null,
+			_ => IsBooleanBitwise(binary.Operator, binary.Left, binary.Right) || IntegerWidthOf(binary) is not null,
+		};
 		if (binary is null || !writtenOut)
 		{
 			base.GenerateAssignmentStatement(assignment, code);
@@ -1099,6 +1116,11 @@ public class JavaScriptGenerator : StandardLanguageGenerator
 	/// JavaScript's numbers go negative (#373). It is read back unsigned at the operand's width. On a
 	/// signed integer it is left as it is.
 	/// </para>
+	/// <para>
+	/// On a <c>byte</c> or <c>ushort</c> both are masked back to the operand's width, where
+	/// JavaScript would give a negative number (#479). On an <c>sbyte</c> or <c>short</c> the result
+	/// is already in range.
+	/// </para>
 	/// </remarks>
 	protected override void GenerateUnary(UnaryExpression unary, CodeBlocker code)
 	{
@@ -1119,6 +1141,9 @@ public class JavaScriptGenerator : StandardLanguageGenerator
 					GenerateInternal(unary.Operand, code);
 					code.Write(")))");
 					return;
+				case IntegerWidth narrow when IsNarrow(narrow) && IsUnsigned(narrow):
+					WriteNarrowed(narrow, code, () => base.GenerateUnary(unary, code));
+					return;
 				default:
 					base.GenerateUnary(unary, code);
 					return;
@@ -1138,6 +1163,9 @@ public class JavaScriptGenerator : StandardLanguageGenerator
 				GenerateInternal(unary.Operand, code);
 				code.Write(")))");
 				return;
+			case IntegerWidth narrow when IsNarrow(narrow) && IsUnsigned(narrow):
+				WriteNarrowed(narrow, code, () => base.GenerateUnary(unary, code));
+				return;
 			default:
 				base.GenerateUnary(unary, code);
 				return;
@@ -1147,8 +1175,24 @@ public class JavaScriptGenerator : StandardLanguageGenerator
 	/// <summary>
 	/// The integer types whose bitwise operators JavaScript's 32-bit signed conversion gets wrong.
 	/// </summary>
+	/// <remarks>
+	/// The members are in order of width, so the wider of two is the greater. The 8- and 16-bit ones
+	/// fit JavaScript's 32-bit conversion, and need wrapping only where a result can leave their range.
+	/// </remarks>
 	private enum IntegerWidth
 	{
+		/// <summary><c>sbyte</c>.</summary>
+		Signed8,
+
+		/// <summary><c>byte</c>.</summary>
+		Unsigned8,
+
+		/// <summary><c>short</c>.</summary>
+		Signed16,
+
+		/// <summary><c>ushort</c>.</summary>
+		Unsigned16,
+
 		/// <summary><c>uint</c>.</summary>
 		Unsigned32,
 
@@ -1171,9 +1215,16 @@ public class JavaScriptGenerator : StandardLanguageGenerator
 	/// </remarks>
 	private IntegerWidth? IntegerWidthOf(BinaryExpression binary)
 	{
-		if (binary.Operator is BinaryOperator.LeftShift or BinaryOperator.RightShift)
+		if (binary.Operator is BinaryOperator.LeftShift)
 		{
+			// A left shift is the one bitwise operator that can carry an 8- or 16-bit value out of
+			// its range, so it is the one that has to be narrowed back (#479).
 			return IntegerWidthOf(StaticType(binary.Left));
+		}
+
+		if (binary.Operator is BinaryOperator.RightShift)
+		{
+			return Wide(IntegerWidthOf(StaticType(binary.Left)));
 		}
 
 		if (binary.Operator is not (BinaryOperator.BitwiseAnd or BinaryOperator.BitwiseOr or BinaryOperator.BitwiseXor))
@@ -1183,13 +1234,102 @@ public class JavaScriptGenerator : StandardLanguageGenerator
 
 		IntegerWidth? left = IntegerWidthOf(StaticType(binary.Left));
 		IntegerWidth? right = IntegerWidthOf(StaticType(binary.Right));
-		return left is null ? right : right is null ? left : (IntegerWidth)Math.Max((int)left, (int)right);
+		return Wide(left is null ? right : right is null ? left : (IntegerWidth)Math.Max((int)left, (int)right));
+	}
+
+	private static IntegerWidth? Wide(IntegerWidth? width) => width is IntegerWidth known && IsNarrow(known) ? null : width;
+
+	private static bool IsNarrow(IntegerWidth width) => width < IntegerWidth.Unsigned32;
+
+	private static bool IsUnsigned(IntegerWidth width) =>
+		width is IntegerWidth.Unsigned8 or IntegerWidth.Unsigned16 or IntegerWidth.Unsigned32 or IntegerWidth.Unsigned64;
+
+	/// <summary>
+	/// Reads the width an addition, subtraction or multiplication wraps at, when it wraps at all.
+	/// </summary>
+	/// <param name="binary">The expression to inspect.</param>
+	/// <returns>
+	/// The width of the expression's type when it is unsigned or narrower than 32 bits, and null for
+	/// any other operator or type.
+	/// </returns>
+	/// <remarks>
+	/// Unsigned arithmetic wraps in every C-family target, and an 8- or 16-bit result is narrowed back
+	/// to its type, where JavaScript's numbers just grow (#479). Signed <c>int</c> and <c>long</c>
+	/// overflow is undefined behaviour in C and C++, so there is no single answer to reproduce and
+	/// they are left as JavaScript computes them.
+	/// </remarks>
+	private IntegerWidth? WrappedArithmeticWidth(BinaryExpression binary) =>
+		binary.Operator is BinaryOperator.Add or BinaryOperator.Subtract or BinaryOperator.Multiply
+			&& IntegerWidthOf(StaticType(binary)) is IntegerWidth width
+			&& width != IntegerWidth.Signed64
+			? width
+			: null;
+
+	/// <summary>
+	/// Writes an addition, subtraction or multiplication wrapped to the width it is applied at.
+	/// </summary>
+	/// <param name="binary">The expression to emit.</param>
+	/// <param name="width">The width it wraps at.</param>
+	/// <param name="code">The writer to emit into.</param>
+	/// <remarks>
+	/// An 8- or 16-bit result is exact as a number and is narrowed with a mask or a sign-extending
+	/// shift pair. A <c>uint</c> sum or difference is exact too and is read back unsigned with
+	/// <c>&gt;&gt;&gt; 0</c>; a <c>uint</c> product can pass 2^53, so it is <c>Math.imul</c>, which
+	/// multiplies modulo 2^32. A <c>ulong</c> is done in BigInt, the way its bitwise operators are.
+	/// </remarks>
+	private void WriteWrappedArithmetic(BinaryExpression binary, IntegerWidth width, CodeBlocker code)
+	{
+		if (IsNarrow(width))
+		{
+			WriteNarrowed(width, code, () => base.GenerateBinary(binary, code));
+			return;
+		}
+
+		if (width == IntegerWidth.Unsigned32)
+		{
+			code.Write("(");
+			if (binary.Operator == BinaryOperator.Multiply)
+			{
+				code.Write("Math.imul(");
+				GenerateInternal(binary.Left, code);
+				code.Write(", ");
+				GenerateInternal(binary.Right, code);
+				code.Write(")");
+			}
+			else
+			{
+				GenerateBinaryExpression(binary, code, GetOperatorSpelling(binary.Operator));
+			}
+
+			code.Write(" >>> 0)");
+			return;
+		}
+
+		WriteWideBitwise(binary, width, code);
+	}
+
+	/// <summary>
+	/// Writes a value narrowed to an 8- or 16-bit width, the way the C family converts it back.
+	/// </summary>
+	/// <param name="width">The narrow width.</param>
+	/// <param name="code">The writer to emit into.</param>
+	/// <param name="value">Writes the value, which is read once and fits in 32 bits.</param>
+	private static void WriteNarrowed(IntegerWidth width, CodeBlocker code, Action value)
+	{
+		int bits = width is IntegerWidth.Signed8 or IntegerWidth.Unsigned8 ? 8 : 16;
+		code.Write("((");
+		value();
+		code.Write(IsUnsigned(width) ? $") & 0x{new string('F', bits / 4)})" : $") << {32 - bits} >> {32 - bits})");
 	}
 
 	private static IntegerWidth? IntegerWidthOf(TypeReference? type) =>
 		type is { IsArray: false, Indirection: TypeIndirection.None, TypeArguments.Count: 0 }
 			? type.Name switch
 			{
+				"sbyte" => IntegerWidth.Signed8,
+				"byte" => IntegerWidth.Unsigned8,
+				"short" => IntegerWidth.Signed16,
+				"ushort" => IntegerWidth.Unsigned16,
 				"uint" => IntegerWidth.Unsigned32,
 				"long" => IntegerWidth.Signed64,
 				"ulong" => IntegerWidth.Unsigned64,
@@ -1212,6 +1352,12 @@ public class JavaScriptGenerator : StandardLanguageGenerator
 	/// </remarks>
 	private void WriteWideBitwise(BinaryExpression binary, IntegerWidth width, CodeBlocker code)
 	{
+		if (IsNarrow(width))
+		{
+			WriteNarrowed(width, code, () => GenerateBinaryExpression(binary, code, GetOperatorSpelling(binary.Operator)));
+			return;
+		}
+
 		if (width == IntegerWidth.Unsigned32)
 		{
 			if (binary.Operator == BinaryOperator.RightShift)
