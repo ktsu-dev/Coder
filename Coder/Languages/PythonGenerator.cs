@@ -73,14 +73,17 @@ public class PythonGenerator : StandardLanguageGenerator
 		"False", "None", "True", "and", "as", "assert", "async", "await", "break", "class", "continue", "def",
 		"del", "elif", "else", "except", "finally", "for", "from", "global", "if", "import", "in", "is",
 		"lambda", "nonlocal", "not", "or", "pass", "raise", "return", "try", "while", "with", "yield",
+		"self",
 	};
 
 	/// <inheritdoc/>
 	/// <remarks>
-	/// The literal words, which a reference written as text means as Python means them. <c>self</c>
-	/// is not a keyword, so it needs no exception.
+	/// The literal words, which a reference written as text means as Python means them, and
+	/// <c>self</c>, the receiver every method is given. <c>self</c> is not a keyword, but it is
+	/// reserved here because a method's parameter of that name would collide with the receiver
+	/// (#403): it is declared <c>self_</c>, and a reference to it says so.
 	/// </remarks>
-	protected override bool IsReceiverWord(string word) => word is "True" or "False" or "None";
+	protected override bool IsReceiverWord(string word) => word is "True" or "False" or "None" or "self";
 
 	/// <summary>
 	/// Ends a statement. Python has no terminator, and the function body emits the line breaks, so

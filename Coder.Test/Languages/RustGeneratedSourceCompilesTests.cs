@@ -118,6 +118,97 @@ public class RustGeneratedSourceCompilesTests
 	}
 
 	/// <summary>
+	/// Tests that a getter returning a <c>String</c> or struct field of <c>self</c> compiles and runs,
+	/// through <c>&amp;self</c> and <c>&amp;mut self</c> alike, while a numeric field is still read bare.
+	/// </summary>
+	/// <remarks>
+	/// A method borrows its receiver, so a by-value read of a field that is not <c>Copy</c> moved out of
+	/// the borrow and rustc rejected it with E0507 (#495). Such a read is a clone, and the struct it
+	/// copies derives <c>Clone</c> for it.
+	/// </remarks>
+	[TestMethod]
+	public void GettersReturningOwnedFieldsOfSelf_CompileAndRun()
+	{
+		if (ToolchainHarness.FindOnPath("--version", "rustc") is null)
+		{
+			Assert.Inconclusive("No Rust compiler on the path, so nothing was compiled.");
+			return;
+		}
+
+		ClassDeclaration point = new("Point") { Kind = TypeDeclarationKind.Struct };
+		point.Members.Add(new VariableDeclaration("x", "int"));
+
+		ClassDeclaration user = new("User") { Kind = TypeDeclarationKind.Struct };
+		user.Members.Add(new VariableDeclaration("name", "str"));
+		user.Members.Add(new VariableDeclaration("home", "Point"));
+		user.Members.Add(new VariableDeclaration("tag", "string"));
+		user.Members.Add(new VariableDeclaration("age", "int"));
+
+		FunctionDeclaration getName = new("get_name") { ReturnType = "str", IsReadOnly = true };
+		getName.Body.Add(new ReturnStatement(new VariableReference("self.name")));
+		user.Members.Add(getName);
+
+		FunctionDeclaration getHome = new("get_home") { ReturnType = "Point", IsReadOnly = true };
+		getHome.Body.Add(new ReturnStatement(new VariableReference("self.home")));
+		user.Members.Add(getHome);
+
+		FunctionDeclaration takeName = new("take_name") { ReturnType = "str" };
+		takeName.Body.Add(new ReturnStatement(new VariableReference("self.name")));
+		user.Members.Add(takeName);
+
+		FunctionDeclaration takeHome = new("take_home") { ReturnType = "Point" };
+		takeHome.Body.Add(new ReturnStatement(new VariableReference("self.home")));
+		user.Members.Add(takeHome);
+
+		FunctionDeclaration pick = new("pick") { ReturnType = "string", IsReadOnly = true };
+		pick.Parameters.Add(new Parameter("c", "bool"));
+		pick.Body.Add(new ReturnStatement(new ConditionalExpression(
+			new VariableReference("c"), Literal.Text("a"), new VariableReference("self.tag"))));
+		user.Members.Add(pick);
+
+		FunctionDeclaration getAge = new("get_age") { ReturnType = "int", IsReadOnly = true };
+		getAge.Body.Add(new ReturnStatement(new VariableReference("self.age")));
+		user.Members.Add(getAge);
+
+		SourceFile file = new("getters");
+		file.Members.Add(point);
+		file.Members.Add(user);
+
+		string driver = """
+			fn main() {
+			    let mut u = User { name: String::from("ann"), home: Point { x: 3 }, tag: String::from("t"), age: 4 };
+			    let first = u.get_name();
+			    let taken = u.take_name();
+			    let home = u.get_home().x + u.take_home().x;
+			    println!("{} {} {} {} {} {}", first, taken, home, u.pick(true), u.pick(false), u.get_age());
+			}
+
+			""";
+
+		ToolchainHarness.InTemporaryDirectory(directory =>
+		{
+			string source = new RustGenerator().Generate(file);
+			string allowed = "#![allow(unused_parens, dead_code)]";
+
+			Assert.Contains("return self.age;", source, StringComparison.Ordinal, source);
+
+			File.WriteAllText(
+				Path.Combine(directory, "getters.rs"),
+				$"{allowed}{Environment.NewLine}{source}{Environment.NewLine}{driver}");
+
+			(int exitCode, string output) = ToolchainHarness.Run(
+				"rustc",
+				"--edition 2021 -o getters getters.rs",
+				directory);
+			Assert.AreEqual(0, exitCode, $"rustc rejected the generated source:{Environment.NewLine}{source}{Environment.NewLine}{output}");
+
+			(int ran, string printed) = ToolchainHarness.Run(Path.Combine(directory, "getters"), string.Empty, directory);
+			Assert.AreEqual(0, ran, printed);
+			Assert.AreEqual("ann ann 6 a t 4", printed.Trim());
+		});
+	}
+
+	/// <summary>
 	/// Tests that a string literal compiles where an owned <c>String</c> receives it: returned from
 	/// a function answering <c>str</c> or <c>string</c>, and initialising a local declared as one.
 	/// </summary>
@@ -157,6 +248,61 @@ public class RustGeneratedSourceCompilesTests
 				directory);
 
 			Assert.AreEqual(0, exitCode, $"rustc rejected the generated source:{Environment.NewLine}{source}{Environment.NewLine}{output}");
+		});
+	}
+
+	/// <summary>
+	/// Tests that an entry point's locals are typed, so a join of two <c>String</c> locals is a
+	/// <c>format!</c> and an <c>i32</c> local added to an <c>i64</c> one is widened, in a plain
+	/// <c>main</c> and in the <c>run</c> an exit code is answered from (#338).
+	/// </summary>
+	/// <param name="returnsExitCode">Whether the entry point answers an exit code.</param>
+	[TestMethod]
+	[DataRow(false)]
+	[DataRow(true)]
+	public void EntryPointLocals_AreTypedAndCompile(bool returnsExitCode)
+	{
+		EntryPoint entryPoint = new() { ReturnsExitCode = returnsExitCode };
+		entryPoint.Body.Add(new VariableDeclaration("name", "string", Literal.Text("World")));
+		entryPoint.Body.Add(new VariableDeclaration("bang", "string", Literal.Text("!")));
+		entryPoint.Body.Add(new VariableDeclaration("greeting", "string", new BinaryExpression(new VariableReference("name"), BinaryOperator.Add, new VariableReference("bang"))));
+		entryPoint.Body.Add(new VariableDeclaration("small", "int", Literal.Number(2)));
+		entryPoint.Body.Add(new VariableDeclaration("big", "long", new LiteralExpression<long>(5000000000L)));
+		entryPoint.Body.Add(new VariableDeclaration("sum", "long", new BinaryExpression(new VariableReference("big"), BinaryOperator.Add, new VariableReference("small"))));
+		if (returnsExitCode)
+		{
+			entryPoint.Body.Add(new ReturnStatement(new ConditionalExpression(
+				new BinaryExpression(
+					new BinaryExpression(new VariableReference("greeting"), BinaryOperator.Equal, Literal.Text("World!")),
+					BinaryOperator.LogicalAnd,
+					new BinaryExpression(new VariableReference("sum"), BinaryOperator.Equal, new LiteralExpression<long>(5000000002L))),
+				Literal.Number(0),
+				Literal.Number(1))));
+		}
+
+		SourceFile file = new("program");
+		file.Members.Add(entryPoint);
+		string source = new RustGenerator().Generate(file);
+
+		Assert.Contains("format!(\"{}{}\", name, bang)", source, StringComparison.Ordinal, source);
+		Assert.Contains("(big + (small as i64))", source, StringComparison.Ordinal, source);
+
+		if (ToolchainHarness.FindOnPath("--version", "rustc") is null)
+		{
+			Assert.Inconclusive("No Rust compiler on the path, so nothing was compiled.");
+			return;
+		}
+
+		ToolchainHarness.InTemporaryDirectory(directory =>
+		{
+			string allowed = "#![allow(dead_code, unused_variables, unused_mut, unused_parens)]";
+			File.WriteAllText(Path.Combine(directory, "program.rs"), $"{allowed}{Environment.NewLine}{source}");
+
+			(int exitCode, string output) = ToolchainHarness.Run("rustc", "--edition 2021 -o program program.rs", directory);
+			Assert.AreEqual(0, exitCode, $"rustc rejected the generated source:{Environment.NewLine}{source}{Environment.NewLine}{output}");
+
+			(exitCode, output) = ToolchainHarness.Run(Path.Combine(directory, "program"), string.Empty, directory);
+			Assert.AreEqual(0, exitCode, $"the program did not compute World! and 5000000002:{Environment.NewLine}{output}");
 		});
 	}
 
