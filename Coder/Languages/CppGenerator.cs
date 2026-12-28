@@ -213,7 +213,9 @@ public class CppGenerator : CFamilyGenerator
 			yield return VectorHeader;
 		}
 
-		if (acceptsArguments || SelfAndDescendants(file).Any(node => node is LiteralExpression<string> { Value: { } value } && value.Contains('\0', StringComparison.Ordinal)))
+		if (acceptsArguments
+			|| SelfAndDescendants(file).Any(node => node is LiteralExpression<string> { Value: { } value } && value.Contains('\0', StringComparison.Ordinal))
+			|| ContainsJoinConversion(file, IsConvertedInJoin))
 		{
 			yield return StringHeader;
 		}
@@ -223,6 +225,82 @@ public class CppGenerator : CFamilyGenerator
 		{
 			yield return VectorHeader;
 		}
+	}
+
+	/// <inheritdoc/>
+	/// <remarks>
+	/// <c>"count: " + n</c> adds <c>n</c> to the literal's address in C++, so it compiles and returns
+	/// the literal's tail, or reads past its end (#350). A join converts its operand that is not a
+	/// string: a number with <c>std::to_string</c>, a <c>char</c> into a one-character
+	/// <c>std::string</c>, and a <c>bool</c> into <c>"true"</c> or <c>"false"</c>, the words Go,
+	/// JavaScript and Rust print. <c>std::string</c> then has a <c>+</c> with the literal on either
+	/// side. An operand of any other type is written as it was.
+	/// </remarks>
+	protected override void GenerateBinary(BinaryExpression binary, CodeBlocker code)
+	{
+		Ensure.NotNull(binary);
+		Ensure.NotNull(code);
+
+		if (TryWriteConvertedJoin(binary, code, (operand, type) => WriteConvertedForJoin(operand, type, code)))
+		{
+			return;
+		}
+
+		base.GenerateBinary(binary, code);
+	}
+
+	/// <summary>
+	/// The AST's numeric types, which <c>std::to_string</c> has an overload for.
+	/// </summary>
+	private static readonly HashSet<string> ToStringTypeNames = new(StringComparer.OrdinalIgnoreCase)
+	{
+		"int", "long", "short", "byte", "sbyte", "uint", "ulong", "ushort", "float", "double", "decimal",
+	};
+
+	/// <summary>
+	/// Reports whether a join converts an operand of a type, rather than writing it as it is.
+	/// </summary>
+	/// <param name="type">The operand's type.</param>
+	/// <returns>True for a number, a <c>char</c> or a <c>bool</c>.</returns>
+	private static bool IsConvertedInJoin(TypeReference type) =>
+		type is { IsArray: false, TypeArguments.Count: 0 }
+		&& (ToStringTypeNames.Contains(type.Name)
+			|| string.Equals(type.Name, "char", StringComparison.OrdinalIgnoreCase)
+			|| string.Equals(type.Name, "bool", StringComparison.OrdinalIgnoreCase));
+
+	/// <summary>
+	/// Writes a join's operand that is not a string as a <c>std::string</c>.
+	/// </summary>
+	/// <param name="operand">The operand.</param>
+	/// <param name="type">Its type.</param>
+	/// <param name="code">The writer to emit into.</param>
+	private void WriteConvertedForJoin(Expression operand, TypeReference type, CodeBlocker code)
+	{
+		if (!IsConvertedInJoin(type))
+		{
+			GenerateInternal(operand, code);
+			return;
+		}
+
+		if (string.Equals(type.Name, "char", StringComparison.OrdinalIgnoreCase))
+		{
+			code.Write("std::string(1, ");
+			GenerateInternal(operand, code);
+			code.Write(")");
+			return;
+		}
+
+		if (string.Equals(type.Name, "bool", StringComparison.OrdinalIgnoreCase))
+		{
+			code.Write("std::string(");
+			GenerateInternal(operand, code);
+			code.Write(" ? \"true\" : \"false\")");
+			return;
+		}
+
+		code.Write("std::to_string(");
+		GenerateInternal(operand, code);
+		code.Write(")");
 	}
 
 	/// <inheritdoc/>
