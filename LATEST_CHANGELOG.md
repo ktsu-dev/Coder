@@ -1,9 +1,7 @@
-## v3.21.3 (patch)
+## v3.21.4 (patch)
 
-Changes since v3.21.2:
+Changes since v3.21.3:
 
-- Cover every Python special-method mapping in the operator overload tests (Claude)
-- [patch] Write Python operator overloads and conversions as special methods (Claude)
-- [patch] Give a unary -, + or ~ its operand's static type (Claude)
-- [patch] Wrap unsigned and 8- and 16-bit arithmetic in Python and JavaScript (Claude)
+- Merge remote-tracking branch 'origin/main' into claude/coder-350-string-join ([@matt-edmondson](https://github.com/matt-edmondson))
+- [patch] Convert the number in a string join in Python, Go and C++ (matt-edmondson)
 
