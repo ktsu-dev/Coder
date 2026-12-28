@@ -1,7 +1,7 @@
-## v3.21.4 (patch)
+## v3.21.5-pre.1 (prerelease)
 
-Changes since v3.21.3:
+Changes since v3.21.4:
 
-- Merge remote-tracking branch 'origin/main' into claude/coder-350-string-join ([@matt-edmondson](https://github.com/matt-edmondson))
-- [patch] Convert the number in a string join in Python, Go and C++ (matt-edmondson)
+- Bump Polyfill from 12.1.0 to 12.2.0 (dependabot[bot])
+- Bump the ktsu group with 10 updates (dependabot[bot])
 
