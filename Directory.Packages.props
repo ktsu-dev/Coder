@@ -19,7 +19,7 @@
     <PackageVersion Include="ktsu.ImGui.Widgets" Version="4.0.0" />
     <PackageVersion Include="ktsu.ImGui.NodeEditor" Version="4.0.0" />
     <PackageVersion Include="ktsu.ForceDirectedLayout" Version="4.0.0" />
-    <PackageVersion Include="ktsu.CodeBlocker" Version="2.4.6" />
+    <PackageVersion Include="ktsu.CodeBlocker" Version="2.4.7" />
     <PackageVersion Include="ktsu.DeepClone" Version="2.8.4" />
     <PackageVersion Include="Microsoft.Extensions.DependencyInjection" Version="11.0.1" />
     <PackageVersion Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="11.0.1" />
