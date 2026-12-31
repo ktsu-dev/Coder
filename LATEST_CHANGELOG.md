@@ -1,6 +1,6 @@
-## v3.21.5-pre.3 (prerelease)
+## v3.21.5-pre.4 (prerelease)
 
-Changes since v3.21.5-pre.2:
+Changes since v3.21.5-pre.3:
 
-- Bump the ktsu group with 8 updates (dependabot[bot])
+- Bump the ktsu group with 7 updates (dependabot[bot])
 
